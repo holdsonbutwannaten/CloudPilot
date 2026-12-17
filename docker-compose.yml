@@ -1,0 +1,17 @@
+services:
+  cloudpilot:
+    build: .
+    image: cloudpilot:latest
+    container_name: cloudpilot
+    ports:
+      - "${APP_PORT:-3002}:3002"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - CP_USER=${CP_USER:-admin}
+      - CP_PASS=${CP_PASS:-cloudpilot}
+      - CP_SECRET=${CP_SECRET:-}
+      - TMDB_API_KEY=${TMDB_API_KEY:-}
+    restart: unless-stopped
+    stop_grace_period: 20s

@@ -1,0 +1,28 @@
+# Local secrets, environment & runtime data
+.env
+.secrets/
+data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Local virtual environments & build outputs
+.venv/
+__pycache__/
+*.py[cod]
+node_modules/
+web/node_modules/
+dist/
+web/dist/
+
+# Local private deployment & internal scratch docs/scripts
+deploy/
+tools/
+docs/
+
+# OS / Editor artifacts
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
