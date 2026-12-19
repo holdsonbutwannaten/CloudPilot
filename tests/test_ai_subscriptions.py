@@ -779,6 +779,125 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(reps), 1)
         self.assertEqual(len(groups[reps[0]]), 2)
 
+    async def test_rejects_extra_cuts_mismatched_years_and_short_duration_in_main_seasons(self):
+        class GreedyModel:
+            async def generate(self, prompt, payload, schema, *, validate=None, deadline=None):
+                if "candidates" not in payload:
+                    return schema.model_validate({"queries": []})
+                matches = [
+                    {"candidate_id": item["id"], "episode": payload["requested"][0], "confidence": "high"}
+                    for item in payload["candidates"]
+                ]
+                result = schema.model_validate({"matches": matches})
+                if validate:
+                    validate(result)
+                return result
+
+        # 1) Date-numbered variety show (2022): rejects 2026 4K widescreen drama S01E01 & short S01E16.
+        async def search_hi6(*args):
+            return {"merged_by_type": {"quark": [{"url": "https://pan.quark.cn/s/bait", "title": "你好，星期六 2022"}]}}
+
+        async def files_hi6(share, token, folder):
+            return [
+                {"fid": "drama1", "file_name": "S01E01.2026.2160p.WEB-DL.H265.DDP5.1.mkv",
+                 "video_width": 3840, "video_height": 1608, "duration": 2742, "size": 1_480_000_000, "share_fid_token": "t1"},
+                {"fid": "short16", "file_name": "S01E16.mp4",
+                 "video_width": 1920, "video_height": 1080, "duration": 3031, "size": 1_799_000_000, "share_fid_token": "t2"},
+                {"fid": "good1", "file_name": "20220101期.mp4",
+                 "video_width": 1920, "video_height": 1080, "duration": 6120, "size": 2_000_000_000, "share_fid_token": "t3"},
+            ]
+
+        cloud = QuarkShareFixture()
+        cloud.share_detail = files_hi6
+        source = PanSouFixture()
+        source.search = search_hi6
+        hi6_target = MediaTarget("你好，星期六", "2022", "tv", 1, (
+            {"episode_number": 1, "name": "20220101期：《你好，星期六》首播", "air_date": "2022-01-01", "runtime": 103},
+            {"episode_number": 16, "name": "20220430期：劳动节联欢晚会！", "air_date": "2022-04-30", "runtime": 85},
+        ))
+        res_hi6 = await discover(source, cloud, GreedyModel(), hi6_target, {1, 16}, include=[], exclude=[])
+        self.assertEqual({ep: [c.file_id for c in cands] for ep, cands in res_hi6.choices.items()}, {1: ["good1"]})
+
+        # 2) Regular variety show: rejects 沉浸版, 陪看/reaction, 抢先逛, and cross-year 旅行日记.
+        async def search_var(*args):
+            return {"merged_by_type": {"quark": [{"url": "https://pan.quark.cn/s/var", "title": "后会友期 第一季"}]}}
+
+        async def files_var(share, token, folder):
+            return [
+                {"fid": "imm", "file_name": "2026.11.06_沉浸版第4期（上）_4K.mp4",
+                 "video_height": 2160, "duration": 3710, "size": 6_000_000_000, "share_fid_token": "t1"},
+                {"fid": "react", "file_name": "鹅厂reaction：毛毛雪琴陪看新疆婚礼.mkv",
+                 "video_height": 2160, "duration": 508, "size": 350_000_000, "share_fid_token": "t2"},
+                {"fid": "qxg", "file_name": "2026.11.05_好六街抢先逛第28期_4K.mp4",
+                 "video_height": 2160, "duration": 2723, "size": 3_600_000_000, "share_fid_token": "t3"},
+                {"fid": "real5", "file_name": "2026.11.05-第四期上-4K.mp4",
+                 "video_height": 2160, "duration": 4810, "size": 7_500_000_000, "share_fid_token": "t4"},
+            ]
+
+        cloud.share_detail = files_var
+        source.search = search_var
+        var_target = MediaTarget("后会友期", "2026", "tv", 1, (
+            {"episode_number": 5, "name": "第4期上：我们能翻篇吗？", "air_date": "2026-11-05", "runtime": 80},
+        ))
+        res_var = await discover(source, cloud, GreedyModel(), var_target, {5}, include=[], exclude=[])
+        self.assertEqual({ep: [c.file_id for c in cands] for ep, cands in res_var.choices.items()}, {5: ["real5"]})
+
+    async def test_specials_reject_vip_previews_too_long_mismatches_and_wrong_same_day_order(self):
+        class GreedySpecialModel:
+            async def generate(self, prompt, payload, schema, *, validate=None, deadline=None):
+                if "candidates" not in payload:
+                    return schema.model_validate({"queries": []})
+                matches = []
+                for item in payload["candidates"]:
+                    fn = item["file_name"]
+                    if "游戏特辑上" in fn:
+                        # Try to assign 上 to E50 (wrong) or E49 (right)
+                        matches.append({"candidate_id": item["id"], "episode": 49, "confidence": "high"})
+                    elif "第7期下纯享（2）" in fn:
+                        # Try to misassign (2) to E187 (1st pure-enjoyment)
+                        matches.append({"candidate_id": item["id"], "episode": 187, "confidence": "high"})
+                result = schema.model_validate({"matches": matches})
+                if validate:
+                    validate(result)
+                return result
+
+        async def search(*args):
+            return {"merged_by_type": {"quark": [{"url": "https://pan.quark.cn/s/spbad", "title": "现在就出发 第2-4季 特别篇"}]}}
+
+        async def files(share, token, folder):
+            return [
+                # 3.5m & 5.5m VIP preview rips -> must be rejected by runtime check
+                {"fid": "vip1", "file_name": "2026-10.17-S04-第2期上纯享（1）-4K.mkv",
+                 "video_height": 2160, "duration": 210, "size": 360_000_000, "share_fid_token": "t1"},
+                {"fid": "vip2", "file_name": "2026-11.15-S04-第6期下纯享（1）-4K.mkv",
+                 "video_height": 2160, "duration": 327, "size": 547_000_000, "share_fid_token": "t2"},
+                # 22.6m mislabeled as 7m 超前彩蛋 -> rejected as too long
+                {"fid": "toolong", "file_name": "2026-12.11-S04-第10期超前彩蛋-4K.mkv",
+                 "video_height": 2160, "duration": 1356, "size": 2_369_000_000, "share_fid_token": "t3"},
+                # 纯享（2） (24.4m) must NOT match E187 (1st slot, 35m)
+                {"fid": "cx2", "file_name": "2026-11.22-S04-第7期下纯享（2）-4K.mkv",
+                 "video_height": 2160, "duration": 1467, "size": 2_648_000_000, "share_fid_token": "t4"},
+                # 游戏特辑上 (28.7m) must match E49 (29m), NOT E50 (21m)
+                {"fid": "game_up", "file_name": "20250118-游戏特辑上.mkv",
+                 "video_height": 1080, "duration": 1721, "size": 326_000_000, "share_fid_token": "t5"},
+            ]
+
+        cloud = QuarkShareFixture()
+        cloud.share_detail = files
+        source = PanSouFixture()
+        source.search = search
+        target = MediaTarget("现在就出发", "2023", "tv", 0, (
+            {"episode_number": 49, "name": "第2季 游戏特辑", "air_date": "2025-01-18", "runtime": 29},
+            {"episode_number": 50, "name": "第2季 游戏特辑", "air_date": "2025-01-18", "runtime": 21},
+            {"episode_number": 141, "name": "第4季 第2期上纯享·二指追击战", "air_date": "2026-10-17", "runtime": 37},
+            {"episode_number": 180, "name": "第4季 第6期下纯享·潜伏狼人杀", "air_date": "2026-11-15", "runtime": 67},
+            {"episode_number": 187, "name": "第4季 第7期下纯享·双人运水目击证人", "air_date": "2026-11-22", "runtime": 35},
+            {"episode_number": 188, "name": "第4季 第7期下纯享·暗夜追击", "air_date": "2026-11-22", "runtime": 25},
+            {"episode_number": 209, "name": "第4季 第10期超前彩蛋", "air_date": "2026-12-11", "runtime": 7},
+        ))
+        res = await discover(source, cloud, GreedySpecialModel(), target, {49, 50, 141, 180, 187, 209}, include=[], exclude=[])
+        self.assertEqual({ep: [c.file_id for c in cands] for ep, cands in res.choices.items()}, {49: ["game_up"]})
+
 
 class StoreTests(unittest.TestCase):
     def setUp(self):

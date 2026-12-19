@@ -426,7 +426,10 @@ async def _subscription_target(sub: dict[str, Any]) -> tuple[ai_subscriptions.Me
                 *aliases, *(str(detail[key]) for key in ("title", "original_title") if detail.get(key)),
             )))
             year = year or str(detail.get("year") or "")
-    return ai_subscriptions.MediaTarget(title, year, kind, season, tuple(aired), aliases), has_schedule
+        runtime = int(detail.get("runtime") or 0) if isinstance(detail, dict) else 0
+    else:
+        runtime = 0
+    return ai_subscriptions.MediaTarget(title, year, kind, season, tuple(aired), aliases, runtime=runtime), has_schedule
 
 
 async def _reconcile_subscription_files(
@@ -466,6 +469,10 @@ async def _reconcile_subscription_files(
                 "target_id": target_id,
                 "target_dir": save_dir,
                 "file_name": file_obj["file_name"],
+                "size": int(file_obj.get("size") or row.get("size") or 0),
+                "duration": int(file_obj.get("duration") or row.get("duration") or 0),
+                "width": int(file_obj.get("video_width") or file_obj.get("width") or row.get("width") or 0),
+                "height": int(file_obj.get("video_height") or file_obj.get("height") or row.get("height") or 0),
             }
             if res is not None:
                 updates["resolution"] = res
@@ -476,7 +483,8 @@ async def _reconcile_subscription_files(
                 )
         elif file_id:
             core.episodes.update(sid, target.season, number, state="missing", file_id="", file_name="",
-                                 resolution=None, size=0, watermark="unknown", source_url="", source_title="",
+                                 resolution=None, size=0, duration=0, width=0, height=0,
+                                 watermark="unknown", source_url="", source_title="",
                                  source_ref=None, user_marked=False)
     recognized: dict[int, list[tuple[str, dict, int | None, str]]] = {}
     for file_id, file in existing.items():
@@ -510,7 +518,11 @@ async def _reconcile_subscription_files(
         core.episodes.update(sid, target.season, number, recognized_at=recognized_at,
                              state="saved", target_id=target_id, target_dir=save_dir,
                              file_id=file_id, file_name=file["file_name"], original_name=file["file_name"],
-                             resolution=resolution, size=file.get("size") or 0, watermark=watermark)
+                             resolution=resolution, size=file.get("size") or 0,
+                             duration=int(file.get("duration") or 0),
+                             width=int(file.get("video_width") or file.get("width") or 0),
+                             height=int(file.get("video_height") or file.get("height") or 0),
+                             watermark=watermark)
     return target_id
 
 
@@ -522,9 +534,27 @@ def _episode_file_fingerprint(file_name: str, size: int) -> tuple[str, int] | No
     return (key, int(size)) if key else None
 
 
-def _candidate_upgrades(stored: dict[str, Any], candidate: ai_subscriptions.Candidate) -> tuple[bool, str]:
+def _candidate_upgrades(
+    stored: dict[str, Any],
+    candidate: ai_subscriptions.Candidate,
+    *,
+    kind: str = "tv",
+    expected_runtime: int = 0,
+) -> tuple[bool, str]:
+    if not ai_subscriptions.duration_compatible(candidate.duration, expected_runtime):
+        return False, ""
     if not stored.get("file_id"):
         return True, ""
+    if not ai_subscriptions.replacement_compatible(
+        int(stored.get("duration") or 0),
+        int(stored.get("width") or 0),
+        int(stored.get("height") or 0),
+        candidate.duration,
+        candidate.width,
+        candidate.height,
+        kind=kind,
+    ):
+        return False, ""
     if stored.get("watermark") == "watermarked":
         if candidate.watermark == "clean" and (candidate.resolution or 0) >= (stored.get("resolution") or 0):
             return True, "watermark"
@@ -533,6 +563,26 @@ def _candidate_upgrades(stored: dict[str, Any], candidate: ai_subscriptions.Cand
         if (candidate.resolution or 0) >= 2160 and candidate.watermark != "watermarked":
             return True, "upgrade_4k"
     return False, ""
+
+
+def _is_duplicate_media(
+    candidate: ai_subscriptions.Candidate,
+    episode_number: int,
+    used_media: list[tuple[int, str, int, int]],
+    sibling_sigs: set[tuple[int, int]],
+) -> bool:
+    if candidate.size <= 0 or candidate.duration < 60:
+        return False
+    if candidate.size >= 10_000_000 and (candidate.size, candidate.duration) in sibling_sigs:
+        return True
+    for ep_no, share_id, dur, sz in used_media:
+        if ep_no == episode_number or dur != candidate.duration or sz <= 0:
+            continue
+        if sz == candidate.size and candidate.size >= 10_000_000:
+            return True
+        if share_id and share_id == candidate.share_id and dur >= 120 and abs(sz - candidate.size) <= 65536:
+            return True
+    return False
 
 
 async def _run_cloud_drive_subscribe(
@@ -846,6 +896,14 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
             for ref in (item.get("source_ref"), (item.get("pending") or {}).get("source_ref")) if ref
         }
         used_fingerprints: dict[tuple[str, int], int] = {}
+        used_media: list[tuple[int, str, int, int]] = []
+        sibling_sigs = core.episodes.sibling_media_signatures(sid, int(sub.get("tmdb_id") or 0))
+        expected_runtimes: dict[int, int] = {
+            int(ep["episode_number"]): int(ep.get("runtime") or 0)
+            for ep in target.episodes if ep.get("episode_number")
+        }
+        if target.kind == "movie" and target.runtime > 0:
+            expected_runtimes.setdefault(1, target.runtime)
         for item in rows:
             ep_no = item["episode_number"]
             if item.get("file_id"):
@@ -855,6 +913,13 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
                 )
                 if fp is not None:
                     used_fingerprints[fp] = ep_no
+                src_ref = item.get("source_ref") or ()
+                used_media.append((
+                    ep_no,
+                    str(src_ref[0]) if src_ref else "",
+                    int(item.get("duration") or 0),
+                    int(item.get("size") or 0),
+                ))
             pending_item = item.get("pending") or {}
             if pending_item:
                 fp = _episode_file_fingerprint(
@@ -863,12 +928,20 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
                 )
                 if fp is not None:
                     used_fingerprints[fp] = ep_no
+                src_ref = pending_item.get("source_ref") or ()
+                used_media.append((
+                    ep_no,
+                    str(src_ref[0]) if src_ref else "",
+                    int(pending_item.get("duration") or 0),
+                    int(pending_item.get("size") or 0),
+                ))
         rows_by_episode = {item["episode_number"]: item for item in rows}
         transfers = []
         for number, choices in sorted(result.choices.items()):
             if number in unavailable or number in stable:
                 continue
             stored = rows_by_episode.get(number, {})
+            ep_rt = expected_runtimes.get(number, 0)
             candidates = [
                 (candidate, reason) for candidate in choices
                 if (candidate.share_id, candidate.file_id) not in used_sources
@@ -876,7 +949,10 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
                     (fp := _episode_file_fingerprint(candidate.file_name, candidate.size)) is None
                     or used_fingerprints.get(fp, number) == number
                 )
-                and (ok_reason := _candidate_upgrades(stored, candidate))[0]
+                and not _is_duplicate_media(candidate, number, used_media, sibling_sigs)
+                and (ok_reason := _candidate_upgrades(
+                    stored, candidate, kind=target.kind, expected_runtime=ep_rt,
+                ))[0]
                 for reason in (ok_reason[1],)
             ]
             if candidates:
@@ -902,6 +978,7 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
             batch_seen_targets: set[str] = set()
             batch_claimed_sources: set[tuple[str, str]] = set()
             batch_claimed_fingerprints: set[tuple[str, int]] = set()
+            batch_claimed_media: list[tuple[int, str, int, int]] = []
             single_transfers: list[tuple[int, list[tuple[ai_subscriptions.Candidate, str]]]] = []
 
             for number, ep_choices in transfers:
@@ -927,16 +1004,21 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
                     and src_key not in used_sources
                     and src_key not in batch_claimed_sources
                     and (fp_key is None or (used_fingerprints.get(fp_key, number) == number and fp_key not in batch_claimed_fingerprints))
+                    and not _is_duplicate_media(top_cand, number, used_media + batch_claimed_media, sibling_sigs)
                     and fname_key not in batch_seen_files.get(gkey, ())
                     and tname_key not in batch_seen_targets
                 )
                 if can_batch:
-                    batch_groups.setdefault(gkey, []).append(BatchTransferItem(number, top_cand, target_name))
+                    batch_groups.setdefault(gkey, []).append(
+                        BatchTransferItem(number, top_cand, target_name, expected_runtimes.get(number, 0)),
+                    )
                     batch_seen_files.setdefault(gkey, set()).add(fname_key)
                     batch_seen_targets.add(tname_key)
                     batch_claimed_sources.add(src_key)
                     if fp_key is not None:
                         batch_claimed_fingerprints.add(fp_key)
+                    if top_cand.duration >= 60 and top_cand.size > 0:
+                        batch_claimed_media.append((number, top_cand.share_id, top_cand.duration, top_cand.size))
                 else:
                     single_transfers.append((number, ep_choices))
 
@@ -960,7 +1042,7 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
                             if not active():
                                 return
                             outcomes = await library.transfer_batch(
-                                sid, target.season, target_id, save_dir, chunk,
+                                sid, target.season, target_id, save_dir, chunk, kind=target.kind,
                             )
                             for item in chunk:
                                 outcome = outcomes.get(item.episode, "failed")
@@ -971,6 +1053,11 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
                                     fp = _episode_file_fingerprint(item.candidate.file_name, item.candidate.size)
                                     if fp is not None:
                                         used_fingerprints[fp] = item.episode
+                                    if item.candidate.duration >= 60 and item.candidate.size > 0:
+                                        used_media.append((
+                                            item.episode, item.candidate.share_id,
+                                            item.candidate.duration, item.candidate.size,
+                                        ))
                                     completed += 1
                                 elif outcome == "skipped":
                                     completed += 1
@@ -997,6 +1084,7 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
                                 completed += 1
                                 progress("transferring", completed, total_transfers)
                                 return
+                            ep_rt = expected_runtimes.get(number, 0)
                             candidates = [
                                 (candidate, reason) for candidate, _ in choices
                                 if (candidate.share_id, candidate.file_id) not in used_sources
@@ -1004,7 +1092,10 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
                                     (fp := _episode_file_fingerprint(candidate.file_name, candidate.size)) is None
                                     or used_fingerprints.get(fp, number) == number
                                 )
-                                and (ok_reason := _candidate_upgrades(row, candidate))[0]
+                                and not _is_duplicate_media(candidate, number, used_media, sibling_sigs)
+                                and (ok_reason := _candidate_upgrades(
+                                    row, candidate, kind=target.kind, expected_runtime=ep_rt,
+                                ))[0]
                                 for reason in (ok_reason[1],)
                             ]
                             episode_failed = False
@@ -1020,11 +1111,17 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
                                         fp_key is not None
                                         and (used_fingerprints.get(fp_key, number) != number or fp_key in in_flight_fingerprints)
                                     )
+                                    or _is_duplicate_media(candidate, number, used_media, sibling_sigs)
                                 ):
                                     continue
                                 in_flight_sources.add(src_key)
                                 if fp_key is not None:
                                     in_flight_fingerprints.add(fp_key)
+                                media_entry = (number, candidate.share_id, candidate.duration, candidate.size)
+                                added_media = candidate.duration >= 60 and candidate.size > 0
+                                if added_media:
+                                    used_media.append(media_entry)
+                                outcome = "failed"
                                 try:
                                     target_name = standard_media_filename(
                                         target.title, target.year, target.kind, target.season, number,
@@ -1033,11 +1130,17 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
                                     outcome = await library.transfer(
                                         sid, target.season, number, target_id, candidate,
                                         target_name=target_name, target_dir=save_dir, replace_reason=reason,
+                                        expected_runtime=ep_rt, kind=target.kind,
                                     )
                                 finally:
                                     in_flight_sources.discard(src_key)
                                     if fp_key is not None:
                                         in_flight_fingerprints.discard(fp_key)
+                                    if added_media and outcome not in ("saved", "pending"):
+                                        try:
+                                            used_media.remove(media_entry)
+                                        except ValueError:
+                                            pass
                                 if outcome == "saved":
                                     _dash_cache = None
                                 if outcome in ("saved", "pending"):

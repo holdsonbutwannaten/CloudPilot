@@ -449,3 +449,110 @@ class LibraryTests(unittest.IsolatedAsyncioTestCase):
         await library.flush_stage_cleanup()
         self.assertEqual(resolve_calls, 1)
         self.assertEqual(delete_calls, [["stage-1", "stage-2"]])
+
+    async def test_4k_upgrade_abandons_staged_file_with_mismatched_duration_or_aspect_ratio(self):
+        self.store.update(
+            1, 1, 1,
+            file_id="old1080", file_name="你好，星期六 (2022) - S01E01.mp4",
+            resolution=1080, watermark="unknown", state="saved",
+            duration=5400, width=1920, height=1080,
+        )
+        cloud = CloudFixture(completed=True)
+        cloud.folders["target"] = {
+            "old1080": {"fid": "old1080", "file_name": "你好，星期六 (2022) - S01E01.mp4", "size": 2_000_000_000},
+        }
+
+        async def stage_wrong_drama(task_id):
+            cloud.folders["stage"]["bad4k"] = {
+                "fid": "bad4k", "file_name": "S01E01.2026.2160p.mkv", "size": 1_480_000_000,
+                "duration": 2742, "video_width": 3840, "video_height": 1608,
+            }
+            return {"status": 2}
+
+        cloud.task_info = stage_wrong_drama
+        library = SubscriptionLibrary(cloud, self.store, poll_attempts=1)
+        bad_cand = Candidate(
+            share_id="sh-bad", stoken="tok", parent_id="0", file_id="f-bad",
+            file_token="ft-bad", file_name="S01E01.2026.2160p.mkv", size=1_480_000_000,
+            url="https://pan.quark.cn/s/sh-bad", title="你好，星期六 2022",
+            path=(), resolution=2160, watermark="unknown",
+        )
+        outcome = await library.transfer(
+            1, 1, 1, "target", bad_cand,
+            target_name="你好，星期六 (2022) - S01E01.mkv",
+            replace_reason="upgrade_4k", expected_runtime=90, kind="tv",
+        )
+        self.assertEqual(outcome, "failed")
+        self.assertIn("old1080", cloud.folders["target"])
+        self.assertNotIn("bad4k", cloud.folders["target"])
+        self.assertEqual(self.store.get(1, 1, 1)["file_id"], "old1080")
+
+        # Valid 4K 16:9 ~90m replacement should succeed and persist duration/dimensions.
+        async def stage_good_4k(task_id):
+            cloud.folders["stage"]["good4k"] = {
+                "fid": "good4k", "file_name": "20220101_4K.mkv", "size": 7_600_000_000,
+                "duration": 5380, "video_width": 3840, "video_height": 2160,
+            }
+            return {"status": 2}
+
+        cloud.task_info = stage_good_4k
+        good_cand = Candidate(
+            share_id="sh-good", stoken="tok", parent_id="0", file_id="f-good",
+            file_token="ft-good", file_name="20220101_4K.mkv", size=7_600_000_000,
+            url="https://pan.quark.cn/s/sh-good", title="你好，星期六 2022",
+            path=(), resolution=2160, watermark="unknown",
+            duration=5380, width=3840, height=2160,
+        )
+        outcome2 = await library.transfer(
+            1, 1, 1, "target", good_cand,
+            target_name="你好，星期六 (2022) - S01E01.mkv",
+            replace_reason="upgrade_4k", expected_runtime=90, kind="tv",
+        )
+        self.assertEqual(outcome2, "saved")
+        row = self.store.get(1, 1, 1)
+        self.assertEqual((row["file_id"], row["duration"], row["width"], row["height"]), ("good4k", 5380, 3840, 2160))
+
+    def test_upgrade_and_duplicate_media_guards(self):
+        from app.main import _candidate_upgrades, _is_duplicate_media
+
+        stored = {
+            "file_id": "old", "resolution": 1080, "watermark": "unknown",
+            "duration": 4620, "width": 1920, "height": 1080,
+        }
+        short_clip = Candidate(
+            "sh", "tok", "0", "f1", "ft", "clip.mkv", 354_000_000,
+            "https://pan.quark.cn/s/sh", "哈哈哈哈哈", (), 2160, "unknown",
+            duration=508, width=3840, height=2160,
+        )
+        self.assertEqual(_candidate_upgrades(stored, short_clip, kind="tv", expected_runtime=77), (False, ""))
+
+        wide_drama = Candidate(
+            "sh", "tok", "0", "f2", "ft", "S01E01.mkv", 1_480_000_000,
+            "https://pan.quark.cn/s/sh", "你好，星期六", (), 2160, "unknown",
+            duration=4600, width=3840, height=1608,
+        )
+        self.assertEqual(_candidate_upgrades(stored, wide_drama, kind="tv", expected_runtime=77), (False, ""))
+
+        # Same-share 24KB-diff duplicate (5Ha 第02期加更(2) vs 第03期加更) -> rejected
+        used_media = [(35, "79c950e22bf4", 1761, 3_567_842_077)]
+        dup_ep34 = Candidate(
+            "79c950e22bf4", "tok", "0", "f34", "ft", "5Ha.第02期加更(2).mkv", 3_567_818_022,
+            "https://pan.quark.cn/s/79c950e22bf4", "哈哈哈哈哈", (), 2160, "unknown", duration=1761,
+        )
+        self.assertTrue(_is_duplicate_media(dup_ep34, 34, used_media, set()))
+
+        # Distinct CBR episodes with same duration but 380KB size diff -> allowed
+        used_cbr = [(13, "f272072225bb", 5380, 8_198_338_555)]
+        distinct_cbr = Candidate(
+            "f272072225bb", "tok", "0", "f43", "ft", "2026.11.07_1107期_4K.mp4", 8_197_958_859,
+            "https://pan.quark.cn/s/f272072225bb", "你好，星期六", (), 2160, "unknown", duration=5380,
+        )
+        self.assertFalse(_is_duplicate_media(distinct_cbr, 43, used_cbr, set()))
+
+        # Exact cross-season duplicate (S02E03 == S00E47) -> rejected
+        sibling_sigs = {(1_296_310_546, 1429)}
+        cross_dup = Candidate(
+            "other", "tok", "0", "f3", "ft", "ep3.mkv", 1_296_310_546,
+            "https://pan.quark.cn/s/other", "现在就出发", (), 2160, "unknown", duration=1429,
+        )
+        self.assertTrue(_is_duplicate_media(cross_dup, 3, [], sibling_sigs))

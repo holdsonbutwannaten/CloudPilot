@@ -220,6 +220,7 @@ class EpisodeStore:
                     continue
                 item.update(
                     state="missing", file_id="", file_name="", resolution=None, size=0,
+                    duration=0, width=0, height=0,
                     watermark="unknown", source_url="", source_title="", source_ref=None,
                     user_marked=False,
                 )
@@ -348,7 +349,13 @@ class EpisodeStore:
             if not item or item.get("pending") or item.get("cleanup"):
                 return False
             old_file_id = item.get("file_id") or ""
-            pending = {**pending, "old_file_id": old_file_id}
+            pending = {
+                **pending,
+                "old_file_id": old_file_id,
+                "old_duration": int(pending.get("old_duration") or item.get("duration") or 0),
+                "old_width": int(pending.get("old_width") or item.get("width") or 0),
+                "old_height": int(pending.get("old_height") or item.get("height") or 0),
+            }
             if not _can_replace(item, pending):
                 return False
             item["pending"] = pending
@@ -386,6 +393,28 @@ class EpisodeStore:
                 ]
                 self._write(key, item)
 
+    def sibling_media_signatures(self, sid: int, tmdb_id: int) -> set[tuple[int, int]]:
+        """Return (size, duration) signatures saved in sibling subscriptions of the same TMDB show."""
+        if not tmdb_id:
+            return set()
+        with self._lock:
+            cols = {row[1] for row in self._db.execute("PRAGMA table_info(subscribe)").fetchall()}
+            if "tmdb_id" not in cols:
+                return set()
+            rows = self._db.execute("""
+                SELECT json_extract(e.value, '$.size'), json_extract(e.value, '$.duration')
+                FROM subscription_episode e
+                JOIN subscribe s ON s.id = e.subscribe_id
+                WHERE s.tmdb_id = ? AND e.subscribe_id != ?
+                  AND COALESCE(json_extract(e.value, '$.file_id'), '') <> ''
+            """, (tmdb_id, sid)).fetchall()
+        sigs: set[tuple[int, int]] = set()
+        for raw_sz, raw_dur in rows:
+            sz, dur = int(raw_sz or 0), int(raw_dur or 0)
+            if sz >= 10_000_000 and dur >= 60:
+                sigs.add((sz, dur))
+        return sigs
+
     def referenced_elsewhere(self, sid: int, season: int, number: int, fid: str) -> bool:
         with self._lock:
             return self._db.execute("""
@@ -407,6 +436,7 @@ class EpisodeStore:
                 return None
             previous = {field: item.get(field) for field in (
                 "file_id", "file_name", "original_name", "target_dir", "resolution", "size",
+                "duration", "width", "height",
                 "watermark", "source_url", "source_title", "source_ref", "user_marked",
             )}
             item.update(
@@ -415,6 +445,9 @@ class EpisodeStore:
                 target_dir=pending.get("target_dir") or item.get("target_dir") or "",
                 resolution=pending["resolution"], watermark=pending["watermark"],
                 size=pending["size"],
+                duration=int(pending.get("duration") or 0),
+                width=int(pending.get("width") or 0),
+                height=int(pending.get("height") or 0),
                 source_url=pending["source_url"], source_title=pending["source_title"],
                 source_ref=pending.get("source_ref"),
                 target_id=pending["target_id"], user_marked=False,

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from .ai_subscriptions import Candidate, quality
+from .ai_subscriptions import Candidate, duration_compatible, quality, replacement_compatible
 from .subscription_state import EpisodeStore
 
 TransferResult = Literal["saved", "pending", "failed", "skipped"]
@@ -31,6 +31,26 @@ class BatchTransferItem:
     episode: int
     candidate: Candidate
     target_name: str
+    expected_runtime: int = 0
+
+
+def _staged_media_ok(staged_file: dict[str, Any], pending: dict[str, Any]) -> tuple[bool, int, int, int]:
+    dur = int(staged_file.get("duration") or pending.get("duration") or 0)
+    width = int(staged_file.get("video_width") or staged_file.get("width") or pending.get("width") or 0)
+    height = int(staged_file.get("video_height") or staged_file.get("height") or pending.get("height") or 0)
+    expected_rt = int(pending.get("expected_runtime") or 0)
+    if not duration_compatible(dur, expected_rt):
+        return False, dur, width, height
+    if pending.get("old_file_id"):
+        if not replacement_compatible(
+            int(pending.get("old_duration") or 0),
+            int(pending.get("old_width") or 0),
+            int(pending.get("old_height") or 0),
+            dur, width, height,
+            kind=str(pending.get("kind") or "tv"),
+        ):
+            return False, dur, width, height
+    return True, dur, width, height
 
 
 def _is_file(item: dict[str, Any]) -> bool:
@@ -132,6 +152,7 @@ class SubscriptionLibrary:
     async def transfer(
         self, sid: int, season: int, episode: int, target_id: str, candidate: Candidate,
         *, target_name: str = "", target_dir: str = "", replace_reason: str = "",
+        expected_runtime: int = 0, kind: str = "tv",
     ) -> TransferResult:
         key = (sid, season, episode)
         if not self.active() or not self.store.begin(sid, season, episode, {
@@ -143,6 +164,11 @@ class SubscriptionLibrary:
             "target_dir": target_dir,
             "replace_reason": replace_reason,
             "size": candidate.size,
+            "duration": candidate.duration,
+            "width": candidate.width,
+            "height": candidate.height,
+            "expected_runtime": expected_runtime,
+            "kind": kind,
             "resolution": candidate.resolution,
             "watermark": candidate.watermark,
             "source_url": candidate.url,
@@ -187,6 +213,8 @@ class SubscriptionLibrary:
         target_id: str,
         target_dir: str,
         items: list[BatchTransferItem],
+        *,
+        kind: str = "tv",
     ) -> dict[int, TransferResult]:
         """Batch-transfer multiple new episodes from the same Quark share folder in a single save & move."""
         outcomes: dict[int, TransferResult] = {}
@@ -206,6 +234,11 @@ class SubscriptionLibrary:
                 "target_dir": target_dir,
                 "replace_reason": "",
                 "size": item.candidate.size,
+                "duration": item.candidate.duration,
+                "width": item.candidate.width,
+                "height": item.candidate.height,
+                "expected_runtime": item.expected_runtime,
+                "kind": kind,
                 "resolution": item.candidate.resolution,
                 "watermark": item.candidate.watermark,
                 "source_url": item.candidate.url,
@@ -346,7 +379,18 @@ class SubscriptionLibrary:
             if resolution is not None and resolution < 1080:
                 outcomes[item.episode] = self._abandon(key, pending)
                 continue
-            pending = {**pending, "new_file_id": new_id, "resolution": resolution or pending["resolution"]}
+            media_ok, staged_dur, staged_w, staged_h = _staged_media_ok(staged_file, pending)
+            if not media_ok:
+                outcomes[item.episode] = self._abandon(key, pending)
+                continue
+            pending = {
+                **pending,
+                "new_file_id": new_id,
+                "resolution": resolution or pending["resolution"],
+                "duration": staged_dur,
+                "width": staged_w,
+                "height": staged_h,
+            }
             if not self.active() or not self.store.update(*key, pending=pending):
                 outcomes[item.episode] = "skipped"
                 continue
@@ -509,8 +553,17 @@ class SubscriptionLibrary:
                         resolution, _ = quality(staged_file)
                         if resolution is not None and resolution < 1080:
                             return self._abandon(key, pending)
-                        pending = {**pending, "new_file_id": new_id,
-                                   "resolution": resolution or pending["resolution"]}
+                        media_ok, staged_dur, staged_w, staged_h = _staged_media_ok(staged_file, pending)
+                        if not media_ok:
+                            return self._abandon(key, pending)
+                        pending = {
+                            **pending,
+                            "new_file_id": new_id,
+                            "resolution": resolution or pending["resolution"],
+                            "duration": staged_dur,
+                            "width": staged_w,
+                            "height": staged_h,
+                        }
                         if not self.active() or not self.store.update(*key, pending=pending):
                             return "skipped"
                         break
