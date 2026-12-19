@@ -17,7 +17,7 @@ import subprocess
 import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, Optional
 
@@ -160,7 +160,7 @@ from . import ai, ai_subscriptions, core, file_organizer, organize_cleanup
 from .ai_subscriptions import subscription_identity as _subscription_identity
 from .clients import (
     OL, PANSOU, QUARK, TMDB, VIDEO_EXT,
-    OpenList, PanSou, Quark, parse_share, strip_openlist_mount,
+    OpenList, PanSou, Quark, clean_tmdb_episodes, parse_share, strip_openlist_mount,
 )
 from .naming import SUB_EXT, clean_title, plan_item, safe, season_directory, standard_media_filename
 from .storage import (
@@ -747,9 +747,11 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
     progress("preparing")
     loop = asyncio.get_running_loop()
     deadline = loop.time() + ai_subscriptions.SEARCH_BUDGET
+    tmdb_schedule = False
     try:
         async with asyncio.timeout_at(min(deadline, loop.time() + 7)):
             target, has_schedule = await _subscription_target(sub)
+            tmdb_schedule = has_schedule and target.kind == "tv"
     except TimeoutError:
         kind = _media_kind(sub["media_type"] or "tv")
         title, season = _subscription_identity(sub["keyword"], kind, sub["season"])
@@ -768,10 +770,16 @@ async def run_subscribe(sub: dict[str, Any]) -> tuple[str, str, set[int] | None]
     requested = {int(ep["episode_number"]) for ep in target.episodes} if has_schedule else None
     if target.kind == "movie":
         requested = {1}
-        core.episodes.update(sid, target.season, 1, title=target.title)
-    for episode in target.episodes:
-        core.episodes.update(sid, target.season, int(episode["episode_number"]),
-                             title=episode.get("name") or "", air_date=episode.get("air_date") or "")
+        core.episodes.sync_schedule(
+            sid, target.season, ({"episode_number": 1, "name": target.title, "air_date": ""},),
+            authoritative=True,
+        )
+    elif tmdb_schedule:
+        core.episodes.sync_schedule(sid, target.season, target.episodes, authoritative=True)
+    else:
+        for episode in target.episodes:
+            core.episodes.update(sid, target.season, int(episode["episode_number"]),
+                                 title=episode.get("name") or "", air_date=episode.get("air_date") or "")
     if not active():
         return "pending", "", requested
 
@@ -1091,7 +1099,7 @@ async def run_claimed_subscription(sub: dict[str, Any]) -> None:
     latest = max(saved, key=lambda item: item["updated"]) if saved else {}
     core.finish_subscribe(
         sid, token, status, transfer_error=error, retry_at=time.time() + 60 if pending else 0,
-        new_count=len(saved) if rows else sub["new_count"],
+        new_count=saved_count if rows else sub["new_count"],
         best_title=(latest.get("source_title") or latest.get("file_name") or sub.get("best_title") or "")
         if saved or not rows else "",
         best_url=(latest.get("source_url") or sub.get("best_url") or "") if saved or not rows else "",
@@ -1157,6 +1165,41 @@ def _configure_logging() -> None:
     app_logger.propagate = False
 
 
+async def _startup_sync_subscription_schedules() -> None:
+    """Reconcile stored TV subscription episode schedules against TMDB on file-backed DB startup."""
+    try:
+        with core._lock:
+            db_file = core._conn.execute("PRAGMA database_list").fetchone()[2]
+    except Exception:
+        db_file = ""
+    if not db_file or not TMDB.key:
+        return
+    subs = [
+        s for s in core.list_subscribe()
+        if _media_kind(s.get("media_type") or "tv") == "tv"
+        and int(s.get("tmdb_id") or 0) > 0
+        and s.get("transfer_status") not in ("running", "queued")
+    ]
+    if not subs:
+        return
+    limit = asyncio.Semaphore(4)
+
+    async def sync_one(sub: dict[str, Any]) -> None:
+        async with limit:
+            try:
+                _, season = _subscription_identity(sub["keyword"], "tv", sub.get("season", -1))
+                async with asyncio.timeout(8):
+                    schedule = await TMDB.season_detail(int(sub["tmdb_id"]), season)
+                episodes = annotate_season_episodes(schedule.get("episodes") or [])
+                aired = [ep for ep in episodes if ep["aired"] and ep.get("episode_number")]
+                if aired or any(ep.get("air_date") for ep in episodes):
+                    core.episodes.sync_schedule(sub["id"], season, aired, authoritative=True)
+            except Exception as exc:
+                _LOG.debug("Startup schedule sync skipped for subscription %d (%s)", sub["id"], type(exc).__name__)
+
+    await asyncio.gather(*(sync_one(s) for s in subs), return_exceptions=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _configure_logging()
@@ -1164,15 +1207,17 @@ async def lifespan(app: FastAPI):
     wake = asyncio.Event()
     app.state.subscription_wake = wake
     workers = [asyncio.create_task(subscribe_loop(wake)) for _ in range(2)]
+    schedule_sync_task = asyncio.create_task(_startup_sync_subscription_schedules())
     try:
         yield
     finally:
+        schedule_sync_task.cancel()
         for worker in workers:
             worker.cancel()
         if _is_dashboard_refreshing() and _dash_refresh_task is not None:
             _dash_refresh_task.cancel()
             await asyncio.gather(_dash_refresh_task, return_exceptions=True)
-        await asyncio.gather(*workers, return_exceptions=True)
+        await asyncio.gather(schedule_sync_task, *workers, return_exceptions=True)
         app.state.subscription_wake = None
 
 
@@ -2420,26 +2465,41 @@ class EpisodeMarkIn(BaseModel):
 
 
 async def _sync_subscription_directory(sub: dict[str, Any]) -> None:
-    """Reconcile stored episode filenames/presence against the subscription's cloud directory."""
+    """Reconcile stored episode schedule and cloud filenames/presence."""
     if sub.get("transfer_status") in ("running", "queued") or sub.get("recovering"):
         return
-    mount = _resolve_subscription_mount(sub)
-    if mount is not None and mount["driver"] != "quark":
-        return
-    quark_client = _quark_client_for_mount(mount)
     sid = sub["id"]
     kind = _media_kind(sub.get("media_type") or "tv")
     title, season = _subscription_identity(sub["keyword"], kind, sub.get("season", -1))
     year = str(sub.get("year") or "")
+    target: ai_subscriptions.MediaTarget | None = None
+    if kind == "tv" and TMDB.key and (int(sub.get("tmdb_id") or 0) > 0 or title):
+        try:
+            async with asyncio.timeout(5):
+                fetched_target, has_schedule = await _subscription_target(sub)
+            if has_schedule:
+                core.episodes.sync_schedule(sid, season, fetched_target.episodes, authoritative=True)
+                target = fetched_target
+        except Exception as exc:
+            _LOG.debug("Could not sync subscription %d TMDB schedule (%s)", sid, type(exc).__name__)
+    mount = _resolve_subscription_mount(sub)
+    if mount is not None and mount["driver"] != "quark":
+        return
+    quark_client = _quark_client_for_mount(mount)
     default_dir = _subscription_dir(title, year, kind, season, mount)
     save_dir = str(sub.get("save_dir") or default_dir)
-    stored_eps = [
-        {"episode_number": row["episode_number"], "name": row.get("title") or "", "air_date": row.get("air_date") or ""}
-        for row in core.episodes.list(sid)
-        if row["season"] == season and (row.get("title") or row.get("air_date"))
-    ]
-    target = ai_subscriptions.MediaTarget(title, year, kind, season, tuple(stored_eps))
-    scoped = strip_openlist_mount(save_dir.rstrip("/")) == default_dir
+    if target is None:
+        stored_eps = [
+            {"episode_number": row["episode_number"], "name": row.get("title") or "", "air_date": row.get("air_date") or ""}
+            for row in core.episodes.list(sid)
+            if row["season"] == season and (row.get("title") or row.get("air_date"))
+        ]
+        target = ai_subscriptions.MediaTarget(title, year, kind, season, tuple(stored_eps))
+    default_dirs = {
+        default_dir,
+        _subscription_dir(target.title, target.year, kind, season, mount),
+    }
+    scoped = strip_openlist_mount(save_dir.rstrip("/")) in default_dirs
     try:
         async with asyncio.timeout(5):
             await _reconcile_subscription_files(sid, target, save_dir, scoped, quark_client=quark_client)
@@ -2456,8 +2516,16 @@ async def sub_episodes(sid: int, sync: bool = False,
     if sync:
         await _sync_subscription_directory(sub)
         sub = core.get_subscribe(sid) or sub
+    kind = _media_kind(sub.get("media_type") or "tv")
+    _, season = _subscription_identity(sub["keyword"], kind, sub.get("season", -1))
+    has_expected = bool((sub.get("episode_counts") or {}).get("expected"))
+    items = [
+        public_episode(item) for item in core.episodes.list(sid)
+        if item.get("season") == season
+        and (not has_expected or bool(item.get("title") or item.get("air_date")))
+    ]
     return {
-        "items": [public_episode(item) for item in core.episodes.list(sid)],
+        "items": items,
         "transfer_status": sub["transfer_status"], "transfer_error": sub["transfer_error"],
         "transfer_progress": sub["transfer_progress"], "episode_counts": sub["episode_counts"],
         "recovering": sub["recovering"],
@@ -2922,13 +2990,18 @@ def _cn_to_int(raw: str) -> int:
 
 def annotate_season_episodes(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """结合 TMDB 集名与播出日期判断每集是否已播出，并提取『第X期上/下』等标识。"""
+    cleaned = clean_tmdb_episodes(episodes)
     today_str = datetime.now().strftime("%Y-%m-%d")
     has_custom_titles = any(
         not _GENERIC_EP_NAME_RE.match((e.get("name") or "").strip())
-        for e in episodes
+        for e in cleaned
     )
+    dated_air_dates = [
+        ad for e in cleaned
+        if (ad := (e.get("air_date") or "").strip())
+    ]
     out: list[dict[str, Any]] = []
-    for ep in episodes:
+    for ep in cleaned:
         item = dict(ep)
         name = (item.get("name") or "").strip()
         air_date = (item.get("air_date") or "").strip()
@@ -2938,6 +3011,11 @@ def annotate_season_episodes(episodes: list[dict[str, Any]]) -> list[dict[str, A
         if air_date:
             aired = air_date <= today_str
         elif has_custom_titles and is_generic:
+            aired = False
+        elif len(dated_air_dates) >= 2:
+            # 当本季已有逐集排期日期时，缺少播出日期的条目（如未定档特辑/花絮或占位条目）视为未播出
+            aired = False
+        elif len(dated_air_dates) == 1 and dated_air_dates[0] > today_str:
             aired = False
         else:
             aired = not is_generic
@@ -3854,7 +3932,16 @@ async def tmdb_detail(media: str = Query("tv"), id: int = Query(...),
             s_item["recovering"] = bool(matched and matched["recovering"])
             s_item["best_title"] = matched.get("best_title", "") if matched else ""
             s_item["best_url"] = matched.get("best_url", "") if matched else ""
-            s_item["downloaded_count"] = int(matched.get("new_count") or 0) if matched else 0
+            counts = (matched.get("episode_counts") or {}) if matched else {}
+            s_item["downloaded_count"] = int(counts.get("saved") or matched.get("new_count") or 0) if matched else 0
+            expected = counts.get("expected")
+            s_air = str(s_item.get("air_date") or "").strip()
+            if expected and s_air and 0 < int(expected) < int(s_item.get("episode_count") or 0):
+                try:
+                    if (datetime.now().date() - date.fromisoformat(s_air)).days > 180:
+                        s_item["episode_count"] = int(expected)
+                except ValueError:
+                    pass
             if s_item["subscribed"]:
                 subscribed_seasons += 1
         d["subscribed_seasons"] = subscribed_seasons
@@ -3928,6 +4015,7 @@ async def tmdb_season(id: int = Query(...), season: int = Query(...),
 
     return {
         "season_number": season,
+        "episode_count": len(clean_eps),
         "aired_count": sum(1 for e in clean_eps if e.get("aired")),
         "downloaded_count": sum(1 for e in clean_eps if e.get("downloaded")),
         "episodes": clean_eps,

@@ -10,6 +10,7 @@ import time
 import weakref
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlencode
@@ -609,6 +610,105 @@ PANSOU = PanSou()
 
 # ---------------------------------------------------------------- TMDB（推荐 / 探索）
 
+_GENERIC_EP_NAME_RE = re.compile(r"^(?:第\s*\d+\s*[集期话]|Episode\s*\d+|EP\.?\s*\d+)$", re.I)
+_TMDB_NOTICE_EP_RE = re.compile(r"请(?:不要|勿)添加|禁止添加|请看讨论区")
+
+
+def _is_blank_tmdb_stub(ep: dict[str, Any]) -> bool:
+    name = str(ep.get("name") or "").strip()
+    air_date = str(ep.get("air_date") or "").strip()
+    overview = str(ep.get("overview") or "").strip()
+    try:
+        runtime = int(ep.get("runtime") or 0)
+    except (TypeError, ValueError):
+        runtime = 0
+    return (
+        not air_date
+        and (not name or bool(_GENERIC_EP_NAME_RE.match(name)))
+        and not overview
+        and runtime <= 0
+    )
+
+
+def clean_tmdb_episodes(
+    raw_episodes: list[dict[str, Any]],
+    *,
+    today: date | None = None,
+) -> list[dict[str, Any]]:
+    """过滤 TMDB 公告占坑集与已清空的空白废稿占位集，并按集号升序排列（幂等）。"""
+    if not raw_episodes:
+        return []
+    ref_today = today or datetime.now().date()
+
+    filtered = [
+        ep for ep in raw_episodes
+        if not _TMDB_NOTICE_EP_RE.search(str(ep.get("name") or "").strip())
+    ]
+    if not filtered:
+        return []
+
+    if not any(not _is_blank_tmdb_stub(ep) for ep in filtered):
+        return sorted(filtered, key=lambda e: int(e.get("episode_number") or 0))
+
+    min_real_after: list[int | None] = [None] * len(filtered)
+    running_min: int | None = None
+    for idx in range(len(filtered) - 1, -1, -1):
+        min_real_after[idx] = running_min
+        if not _is_blank_tmdb_stub(filtered[idx]):
+            ep_no = int(filtered[idx].get("episode_number") or 0)
+            if ep_no > 0:
+                running_min = ep_no if running_min is None else min(running_min, ep_no)
+
+    finale_nums = [
+        int(ep.get("episode_number") or 0)
+        for ep in filtered
+        if not _is_blank_tmdb_stub(ep) and str(ep.get("episode_type") or "").lower() == "finale"
+    ]
+    finale_num = max(finale_nums) if finale_nums else None
+
+    has_custom_titles = any(
+        (name := str(ep.get("name") or "").strip()) and not _GENERIC_EP_NAME_RE.match(name)
+        for ep in filtered
+    )
+    dated_dates: list[date] = []
+    for ep in filtered:
+        ad = str(ep.get("air_date") or "").strip()
+        if ad:
+            try:
+                dated_dates.append(date.fromisoformat(ad))
+            except ValueError:
+                pass
+    season_finished_stale = bool(
+        has_custom_titles and len(dated_dates) >= 2 and (ref_today - max(dated_dates)).days > 45
+    )
+
+    stage1: list[dict[str, Any]] = []
+    for idx, ep in enumerate(filtered):
+        if _is_blank_tmdb_stub(ep):
+            ep_no = int(ep.get("episode_number") or 0)
+            later_min = min_real_after[idx]
+            if later_min is not None and ep_no > later_min:
+                continue
+            if finale_num is not None and ep_no > finale_num:
+                continue
+            if season_finished_stale:
+                continue
+        stage1.append(ep)
+
+    stage1.sort(key=lambda e: int(e.get("episode_number") or 0))
+
+    cleaned: list[dict[str, Any]] = []
+    prev_num = 0
+    for ep in stage1:
+        ep_no = int(ep.get("episode_number") or 0)
+        if _is_blank_tmdb_stub(ep) and prev_num > 0 and ep_no > prev_num + 1:
+            continue
+        cleaned.append(ep)
+        if ep_no > 0:
+            prev_num = ep_no
+    return cleaned
+
+
 class TMDB:
     BASE = "https://api.themoviedb.org/3"
     IMG = "https://image.tmdb.org/t/p/w342"
@@ -1057,13 +1157,14 @@ class TMDB:
     async def season_detail(self, tmdb_id: int, season_number: int) -> dict[str, Any]:
         d = await self.get(f"/tv/{tmdb_id}/season/{season_number}")
         eps = []
-        for ep in d.get("episodes") or []:
+        for ep in clean_tmdb_episodes(d.get("episodes") or []):
             eps.append({
                 "episode_number": ep.get("episode_number"),
                 "name": ep.get("name") or f"第 {ep.get('episode_number')} 集",
                 "overview": ep.get("overview") or "",
                 "air_date": ep.get("air_date") or "",
                 "runtime": ep.get("runtime") or 0,
+                "episode_type": ep.get("episode_type") or "",
                 "still": f"https://image.tmdb.org/t/p/w300{ep['still_path']}" if ep.get("still_path") else "",
             })
         return {"season_number": season_number, "episodes": eps}

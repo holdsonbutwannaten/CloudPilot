@@ -1,6 +1,7 @@
 """Persistent per-episode state for subscription transfers."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 import json
 import time
 from typing import Any
@@ -256,6 +257,80 @@ class EpisodeStore:
             if recognized_at is not None:
                 self._record_history(key, item, "existing", recognized_at, action="existing")
             return item
+
+    def sync_schedule(
+        self,
+        sid: int,
+        season: int,
+        episodes: Iterable[dict[str, Any]],
+        *,
+        authoritative: bool = False,
+    ) -> int:
+        """Upsert scheduled episodes and, when authoritative, prune stale out-of-schedule rows."""
+        valid_numbers: set[int] = set()
+        removed = 0
+        with self._lock, self._db:
+            if self._db.execute("SELECT 1 FROM subscribe WHERE id=?", (sid,)).fetchone() is None:
+                return 0
+            for ep in episodes:
+                num = int(ep.get("episode_number") or 0)
+                if num <= 0:
+                    continue
+                valid_numbers.add(num)
+                key = (sid, season, num)
+                existing = self._load(key)
+                item = existing or {
+                    "season": season, "episode_number": num, "title": "", "air_date": "",
+                    "state": "missing", "file_id": "", "file_name": "", "resolution": None,
+                    "watermark": "unknown", "user_marked": False, "source_url": "", "pending": None,
+                    "cleanup": None,
+                }
+                new_title = str((ep.get("name") if "name" in ep else ep.get("title")) or "")
+                new_air_date = str(ep.get("air_date") or "")
+                if existing is None or item.get("title") != new_title or item.get("air_date") != new_air_date:
+                    item["title"] = new_title
+                    item["air_date"] = new_air_date
+                    self._write(key, item)
+            if authoritative:
+                rows = self._db.execute(
+                    "SELECT season, episode_number, value FROM subscription_episode WHERE subscribe_id=?",
+                    (sid,),
+                ).fetchall()
+                for row_season, ep_num, raw_val in rows:
+                    if row_season == season and ep_num in valid_numbers:
+                        continue
+                    item = json.loads(raw_val)
+                    if item.get("pending") or item.get("cleanup"):
+                        if item.get("title") or item.get("air_date"):
+                            item["title"] = ""
+                            item["air_date"] = ""
+                            self._write((sid, row_season, ep_num), item)
+                            removed += 1
+                    else:
+                        self._db.execute(
+                            "DELETE FROM subscription_episode WHERE subscribe_id=? AND season=? AND episode_number=?",
+                            (sid, row_season, ep_num),
+                        )
+                        removed += 1
+                if removed:
+                    remaining = self._db.execute(
+                        "SELECT episode_number, value FROM subscription_episode WHERE subscribe_id=? AND season=?",
+                        (sid, season),
+                    ).fetchall()
+                    saved_count = sum(
+                        1 for ep_num, raw_val in remaining
+                        if ep_num in valid_numbers
+                        and (val := json.loads(raw_val)).get("state") == "saved"
+                        and bool(val.get("file_id"))
+                    )
+                    self._db.execute("UPDATE subscribe SET new_count=? WHERE id=?", (saved_count, sid))
+                    if valid_numbers and saved_count == len(valid_numbers):
+                        self._db.execute(
+                            "UPDATE subscribe SET transfer_status='success', transfer_error='' "
+                            "WHERE id=? AND COALESCE(transfer_status, '') NOT IN ('queued', 'running')",
+                            (sid,),
+                        )
+        return removed
 
     def mark(self, sid: int, season: int, number: int, file_id: str, watermark: str) -> dict[str, Any] | None:
         key = (sid, season, number)

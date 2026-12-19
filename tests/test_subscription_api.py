@@ -663,6 +663,160 @@ class SubscriptionApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows["transfer_status"], "success")
         self.assertEqual([row["state"] for row in rows["items"]], ["saved", "saved", "saved"])
 
+    async def test_stale_out_of_schedule_episodes_are_pruned_on_sync_and_run(self):
+        from datetime import date, timedelta
+
+        save_dir = "/影视/电视剧/现在就出发 (2023)/Season 04"
+        cloud = SubscriptionCloud()
+        cloud.folders[save_dir] = {
+            f"fid-{n}": {
+                "fid": f"fid-{n}",
+                "file_name": f"现在就出发 (2023) - S04E{n:02d}.mp4",
+                "size": 6_000_000_000,
+                "video_width": 3840,
+                "video_height": 2160,
+            }
+            for n in range(1, 33)
+        }
+        # Build TMDB season 4 payload mimicking real data: 20 real aired episodes plus 31
+        # interleaved and trailing blanked generic stubs (E21..E51).
+        base_day = date(2026, 10, 10)
+        raw_tmdb_episodes = []
+        interleaved_stubs = [
+            [47, 22, 26], [36, 37, 21], [27, 31, 32], [41, 42, 46], [23, 24, 25],
+            [28, 29, 30], [33, 34, 35], [38, 39, 40], [43, 44, 45], [48, 49, 50, 51],
+        ]
+        for idx in range(10):
+            ep_a = idx * 2 + 1
+            ep_b = idx * 2 + 2
+            day_a = (base_day + timedelta(days=idx * 7)).isoformat()
+            day_b = (base_day + timedelta(days=idx * 7 + 1)).isoformat()
+            raw_tmdb_episodes.append({
+                "episode_number": ep_a, "name": f"第{idx + 1}期上：正片",
+                "air_date": day_a, "overview": "", "runtime": 90, "episode_type": "standard",
+            })
+            raw_tmdb_episodes.append({
+                "episode_number": ep_b, "name": f"第{idx + 1}期下：正片",
+                "air_date": day_b, "overview": "", "runtime": 90, "episode_type": "standard",
+            })
+            for stub_no in interleaved_stubs[idx]:
+                raw_tmdb_episodes.append({
+                    "episode_number": stub_no, "name": f"第 {stub_no} 集",
+                    "air_date": "", "overview": "", "runtime": 0,
+                    "episode_type": "finale" if stub_no == 46 else "standard",
+                })
+        tmdb_metadata = {"season_number": 4, "episodes": raw_tmdb_episodes}
+
+        def seed_stale_subscription() -> int:
+            sid = main.core.add_subscribe(
+                "现在就出发 第四季", tmdb_id=231620, media_type="tv", season=4,
+                year="2023", save_dir=save_dir, transfer_status="success", new_count=32,
+            )
+            for n in range(1, 21):
+                main.core.episodes.update(
+                    sid, 4, n, title=f"第{(n + 1) // 2}期{'上' if n % 2 else '下'}：正片",
+                    air_date=(base_day + timedelta(days=((n - 1) // 2) * 7 + ((n - 1) % 2))).isoformat(),
+                    state="saved", file_id=f"fid-{n}", file_name=f"现在就出发 (2023) - S04E{n:02d}.mp4",
+                    target_dir=save_dir, resolution=2160, watermark="unknown",
+                )
+            for n in range(21, 33):
+                main.core.episodes.update(
+                    sid, 4, n, title=f"第{n - 20}期加更", air_date="2026-10-12",
+                    state="saved", file_id=f"fid-{n}", file_name=f"现在就出发 (2023) - S04E{n:02d}.mp4",
+                    target_dir=save_dir, resolution=2160, watermark="unknown",
+                )
+            for n in range(33, 52):
+                main.core.episodes.update(sid, 4, n, title=f"第{n - 32}期花絮特辑", air_date="")
+            return sid
+
+        self.addCleanup(main.core.set_setting, "tmdb_api_key", "")
+        main.core.set_setting("tmdb_api_key", "fake-tmdb-key")
+
+        # 1) Opening episode details (?sync=true) prunes stale 21..51 immediately.
+        sid_sync = seed_stale_subscription()
+        before = main.core.get_subscribe(sid_sync)
+        self.assertEqual(before["episode_counts"], {"saved": 32, "expected": 51, "watermarked": 0})
+        self.assertEqual(before["transfer_status"], "partial")
+
+        with (
+            patch.object(main, "QUARK", cloud),
+            patch.object(main.TMDB, "detail", new_callable=AsyncMock, return_value={"title": "现在就出发", "year": "2023"}),
+            patch.object(main.TMDB, "season_detail", new_callable=AsyncMock, return_value=tmdb_metadata),
+        ):
+            synced = (await self.client.get(f"subscribe/{sid_sync}/episodes?sync=true", headers=self.auth)).json()
+        self.assertEqual(synced["episode_counts"], {"saved": 20, "expected": 20, "watermarked": 0})
+        self.assertEqual(synced["transfer_status"], "success")
+        self.assertEqual(len(synced["items"]), 20)
+        self.assertEqual([item["episode_number"] for item in synced["items"]], list(range(1, 21)))
+        self.assertEqual(main.core.get_subscribe(sid_sync)["new_count"], 20)
+
+        # 2) Running a subscription job also prunes stale 21..51 and updates counts cleanly.
+        sid_run = seed_stale_subscription()
+        main.core.queue_subscribe(sid_run)
+        job = main.core.claim_subscribe()
+        self.assertEqual(job["id"], sid_run)
+        with (
+            patch.object(main, "QUARK", cloud),
+            patch.object(main.TMDB, "detail", new_callable=AsyncMock, return_value={"title": "现在就出发", "year": "2023"}),
+            patch.object(main.TMDB, "season_detail", new_callable=AsyncMock, return_value=tmdb_metadata),
+        ):
+            await main.run_claimed_subscription(job)
+        after_run = (await self.client.get(f"subscribe/{sid_run}/episodes", headers=self.auth)).json()
+        self.assertEqual(after_run["episode_counts"], {"saved": 20, "expected": 20, "watermarked": 0})
+        self.assertEqual(after_run["transfer_status"], "success")
+        self.assertEqual(len(after_run["items"]), 20)
+        self.assertEqual(main.core.get_subscribe(sid_run)["new_count"], 20)
+
+    def test_tmdb_cleaning_and_airing_boundaries(self):
+        from datetime import date, timedelta
+
+        # 1) Editorial notice pseudo-episode and undated extra inside a dated season.
+        dated_with_junk = [
+            {"episode_number": 1, "name": "第1期上", "air_date": "2025-10-10", "runtime": 90},
+            {"episode_number": 2, "name": "第1期下", "air_date": "2025-10-11", "runtime": 90},
+            {"episode_number": 43, "name": "第1期花絮特辑", "air_date": ""},
+            {"episode_number": 100, "name": "请不要添加单纯重复剪辑的《游戏纯享》《特辑》《超长花絮》请看讨论区", "air_date": ""},
+        ]
+        annotated = main.annotate_season_episodes(dated_with_junk)
+        self.assertEqual([e["episode_number"] for e in annotated], [1, 2, 43])
+        self.assertEqual([e["episode_number"] for e in annotated if e["aired"]], [1, 2])
+
+        # 2) Finished season with finale + trailing blank stubs drops trailing stubs.
+        finished_season = [
+            {"episode_number": 1, "name": "第1期", "air_date": "2025-04-12", "runtime": 80, "episode_type": "standard"},
+            {"episode_number": 2, "name": "收官", "air_date": "2025-06-29", "runtime": 88, "episode_type": "finale"},
+            {"episode_number": 3, "name": "第 3 集", "air_date": "", "overview": "", "runtime": 0},
+            {"episode_number": 4, "name": "第 4 集", "air_date": "", "overview": "", "runtime": 0},
+        ]
+        cleaned_finished = main.clean_tmdb_episodes(finished_season, today=date(2026, 12, 19))
+        self.assertEqual([e["episode_number"] for e in cleaned_finished], [1, 2])
+
+        # 3) Legacy cartoon with only E01 air_date and custom titles on E02..E05 keeps all aired.
+        legacy_cartoon = [
+            {"episode_number": 1, "name": "玉米", "air_date": "2016-10-14"},
+            {"episode_number": 2, "name": "向日葵", "air_date": ""},
+            {"episode_number": 3, "name": "树", "air_date": ""},
+        ]
+        annotated_cartoon = main.annotate_season_episodes(legacy_cartoon)
+        self.assertEqual([e["episode_number"] for e in annotated_cartoon if e["aired"]], [1, 2, 3])
+
+        # 4) Actively airing drama preserves contiguous trailing unscheduled placeholders as unaired.
+        today = date.today()
+        airing_show = [
+            {"episode_number": 1, "name": "第一集：启程", "air_date": (today - timedelta(days=2)).isoformat(), "runtime": 45},
+            {"episode_number": 2, "name": "第二集：相遇", "air_date": (today - timedelta(days=1)).isoformat(), "runtime": 45},
+            {"episode_number": 3, "name": "第 3 集", "air_date": "", "overview": "", "runtime": 0},
+            {"episode_number": 4, "name": "第 4 集", "air_date": "", "overview": "", "runtime": 0},
+        ]
+        annotated_airing = main.annotate_season_episodes(airing_show)
+        self.assertEqual([e["episode_number"] for e in annotated_airing], [1, 2, 3, 4])
+        self.assertEqual([e["episode_number"] for e in annotated_airing if e["aired"]], [1, 2])
+
+    def test_subscription_result_downgrades_incomplete_success_to_partial(self):
+        self.assertEqual(main.core.subscription_result("success", "", 32, 51), ("partial", ""))
+        self.assertEqual(main.core.subscription_result("success", "", 20, 20), ("success", ""))
+        self.assertEqual(main.core.subscription_result("success", "", 0, 1), ("success", ""))
+
 
 class SubscriptionCloud:
     def __init__(self):

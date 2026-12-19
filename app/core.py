@@ -331,6 +331,8 @@ def subscription_result(status: str, error: str, saved: int, expected: int | Non
         return status, error
     if expected and saved == expected:
         return "success", ""
+    if expected and 0 < saved < expected and status == "success":
+        return "partial", error
     if saved and status in ("pending", "ai_unavailable"):
         return "partial", error
     return status, error

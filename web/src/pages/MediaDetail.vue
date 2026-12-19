@@ -523,6 +523,7 @@ async function submitSeasonSubscribe(s: any, opts: { storage_id: string; save_di
         try {
           const d = await api.tmdbSeason(detail.id, s.season_number)
           s._episodes = d.episodes || []
+          if (Array.isArray(d.episodes) && d.episodes.length) s.episode_count = d.episodes.length
           if (d.downloaded_count) s.downloaded_count = d.downloaded_count
         } catch {}
       }
@@ -639,6 +640,9 @@ async function loadSeasonEpisodes(s: any) {
   try {
     const d = await api.tmdbSeason(detail.id, s.season_number)
     s._episodes = d.episodes || []
+    if (Array.isArray(d.episodes) && d.episodes.length) {
+      s.episode_count = d.episodes.length
+    }
     if (typeof d.downloaded_count === 'number') {
       s.downloaded_count = d.downloaded_count
     }
