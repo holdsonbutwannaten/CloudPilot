@@ -1,12 +1,16 @@
 <template>
-  <n-card :bordered="false" size="small" title="系统设置">
+  <n-card :bordered="false" size="small" title="系统设置" class="settings-card">
     <n-tabs :value="activeTab" type="line" animated @update:value="onTabChange">
       <n-tab-pane v-if="isAdmin" name="conn" tab="连接">
         <StorageSettings />
       </n-tab-pane>
 
       <n-tab-pane v-if="isAdmin" name="rename" tab="命名模板">
-        <n-form label-placement="left" label-width="140" style="max-width: 720px">
+        <n-form
+          :label-placement="isMobile ? 'top' : 'left'"
+          :label-width="isMobile ? undefined : 140"
+          style="max-width: 720px"
+        >
           <n-form-item label="电影">
             <n-input v-model:value="f.movie_rename" />
           </n-form-item>
@@ -32,7 +36,13 @@
       </n-tab-pane>
 
       <n-tab-pane name="about" tab="关于">
-        <n-descriptions :column="1" label-placement="left" bordered size="small" style="max-width: 620px">
+        <n-descriptions
+          :column="1"
+          :label-placement="isMobile ? 'top' : 'left'"
+          bordered
+          size="small"
+          style="max-width: 620px"
+        >
           <n-descriptions-item label="版本">CloudPilot 0.3.0</n-descriptions-item>
           <n-descriptions-item label="存储层">原生多网盘直连（夸克 / 百度网盘 / 阿里云盘），无需外部 OpenList</n-descriptions-item>
           <n-descriptions-item label="资源来源">PanSou（内嵌二进制聚合搜索）</n-descriptions-item>
@@ -52,10 +62,12 @@ import {
   NForm, NFormItem, NInput, NTabPane, NTabs, useMessage
 } from 'naive-ui'
 import { api } from '../api'
+import { useViewport } from '../composables/useViewport'
 import AiSettings from '../components/AiSettings.vue'
 import StorageSettings from '../components/StorageSettings.vue'
 import UserSettings from '../components/UserSettings.vue'
 
+const { isMobile } = useViewport()
 const route = useRoute()
 const router = useRouter()
 const f = reactive({ movie_rename: '', tv_rename: '' })
@@ -113,3 +125,14 @@ async function saveRename() {
 
 onMounted(load)
 </script>
+
+<style scoped>
+@media (max-width: 768px) {
+  .settings-card :deep(.n-card-header) {
+    padding: 12px 12px 8px;
+  }
+  .settings-card :deep(.n-card__content) {
+    padding: 0 12px 14px;
+  }
+}
+</style>

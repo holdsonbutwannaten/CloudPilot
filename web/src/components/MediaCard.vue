@@ -48,7 +48,7 @@
         <div class="mp-meta-year">{{ item.year || '' }}</div>
         <div class="mp-meta-title" :title="item.title">{{ item.title }}</div>
         <div class="mp-meta-desc">{{ item.overview || '暂无简介' }}</div>
-        <div v-if="subscribed && status" class="mp-meta-desc" :title="statusError">
+        <div v-if="subscribed && status" class="mp-meta-status" :title="statusError">
           {{ status.label }}
         </div>
 
@@ -396,7 +396,8 @@ async function onConfirmDrive(opts: { storage_id: string; save_dir?: string }) {
   line-height: 1.28;
 }
 
-.mp-meta-desc {
+.mp-meta-desc,
+.mp-meta-status {
   margin-top: 4px;
   font-size: 11px;
   line-height: 1.38;
@@ -405,6 +406,12 @@ async function onConfirmDrive(opts: { storage_id: string; save_dir?: string }) {
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.mp-meta-status {
+  -webkit-line-clamp: 1;
+  color: #93c5fd;
+  font-weight: 600;
 }
 
 .mp-overlay-actions {
@@ -451,6 +458,52 @@ async function onConfirmDrive(opts: { storage_id: string; save_dir?: string }) {
 @keyframes mp-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+/* Mobile & Touch: Always display title and quick actions without requiring hover */
+@media (hover: none), (max-width: 768px) {
+  .mp-media-card:hover {
+    transform: none;
+    box-shadow: 0 3px 12px rgba(20, 20, 40, 0.12);
+  }
+
+  .mp-media-card:hover .mp-poster-img {
+    transform: none;
+  }
+
+  .mp-source-corner {
+    display: none;
+  }
+
+  .mp-poster-overlay {
+    opacity: 1;
+    padding: 8px 9px;
+    background: linear-gradient(
+      180deg,
+      rgba(10, 12, 18, 0.02) 0%,
+      rgba(10, 12, 18, 0.06) 44%,
+      rgba(10, 12, 18, 0.78) 76%,
+      rgba(10, 12, 18, 0.94) 100%
+    );
+  }
+
+  .mp-media-card:not(.no-poster) .mp-meta-desc {
+    display: none;
+  }
+
+  .mp-meta-title {
+    font-size: 13px;
+  }
+
+  .mp-overlay-actions {
+    margin-top: 5px;
+  }
+
+  .mp-card-act-btn {
+    width: 30px;
+    height: 30px;
+    background: rgba(255, 255, 255, 0.16);
   }
 }
 </style>

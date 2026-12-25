@@ -1100,4 +1100,92 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   color: #9ca3af;
 }
+
+@media (max-width: 768px) {
+  .mp-discover-hub {
+    gap: 12px;
+  }
+
+  .mp-hub-header {
+    gap: 10px;
+  }
+
+  .mp-hub-heading {
+    font-size: 18px;
+  }
+
+  .mp-mode-switch {
+    width: 100%;
+  }
+
+  .mp-mode-pill {
+    flex: 1;
+    text-align: center;
+    padding: 6px 10px;
+  }
+
+  .mp-cat-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+    margin-bottom: 12px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .mp-cat-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mp-cat-pill {
+    flex-shrink: 0;
+    padding: 5px 13px;
+    font-size: 12.5px;
+  }
+
+  .mp-shelves {
+    gap: 16px;
+  }
+
+  .mp-shelf-row {
+    gap: 10px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .mp-shelf-card {
+    width: 126px;
+  }
+
+  .mp-filter-card {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .mp-filter-group,
+  .mp-filter-right {
+    width: 100%;
+  }
+
+  .mp-filter-select,
+  .mp-filter-year {
+    flex: 1 1 120px;
+    width: auto;
+    min-width: 0;
+  }
+
+  .mp-filter-right {
+    justify-content: space-between;
+  }
+
+  .mp-poster-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+@media (max-width: 480px) {
+  .mp-poster-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
 </style>

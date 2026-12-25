@@ -239,4 +239,18 @@ watch(
   justify-content: flex-end;
   gap: 8px;
 }
+
+@media (max-width: 640px) {
+  .dir-toolbar {
+    flex-wrap: wrap;
+    padding: 6px 8px;
+  }
+  .dir-crumbs {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .dir-row {
+    min-height: 42px;
+  }
+}
 </style>

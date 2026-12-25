@@ -49,9 +49,9 @@ async function submit() {
 </script>
 
 <style scoped>
-.login-wrap { height: 100vh; display: grid; place-items: center;
+.login-wrap { min-height: 100vh; min-height: 100dvh; padding: 16px; display: grid; place-items: center;
   background: radial-gradient(1200px 600px at 50% -10%, #dce5ff 0%, #f4f6fc 60%); }
-.login-card { width: 380px; background: #ffffff; border-radius: 16px; box-shadow: 0 12px 40px rgba(15, 23, 42, .08); }
+.login-card { width: 100%; max-width: 380px; background: #ffffff; border-radius: 16px; box-shadow: 0 12px 40px rgba(15, 23, 42, .08); }
 .head { text-align: center; margin-bottom: 18px; }
 .logo { width: 56px; height: 56px; margin: 0 auto 10px; display: block; object-fit: contain; }
 .head h1 { margin: 0; font-size: 20px; color: #1e293b; }

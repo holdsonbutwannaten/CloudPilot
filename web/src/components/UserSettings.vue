@@ -104,7 +104,7 @@
       </div>
 
       <div v-if="loadingUsers && !users.length" class="cp-empty">正在加载用户列表...</div>
-      <div v-else class="cp-table-wrap">
+      <div v-else-if="!isMobile" class="cp-table-wrap">
         <table class="cp-table">
           <thead>
             <tr>
@@ -182,6 +182,70 @@
             </tr>
           </tbody>
         </table>
+      </div>
+
+      <!-- Mobile User Cards -->
+      <div v-else class="cp-user-mobile-list">
+        <article v-for="u in users" :key="u.id" class="cp-user-mobile-card" :class="{ 'is-disabled': !u.enabled }">
+          <div class="cp-user-mobile-top">
+            <div class="cp-user-cell">
+              <div class="cp-user-avatar" :class="{ isAdmin: u.role === 'admin' }">
+                {{ initialOf(u.display_name || u.username) }}
+              </div>
+              <div class="cp-user-meta">
+                <div class="cp-user-name">
+                  <span>{{ u.display_name || u.username }}</span>
+                  <span v-if="u.id === me?.id" class="cp-self-tag">当前</span>
+                </div>
+                <div class="cp-user-handle">@{{ u.username }}</div>
+              </div>
+            </div>
+            <span class="cp-role-pill" :class="u.role === 'admin' ? 'is-admin' : 'is-user'">
+              {{ u.role === 'admin' ? '管理员' : '普通用户' }}
+            </span>
+          </div>
+
+          <div class="cp-user-mobile-meta">
+            <div class="cp-status-cell">
+              <n-switch
+                size="small"
+                :value="u.enabled"
+                :disabled="isProtectedAdmin(u) || u.id === me?.id || busyUserId === u.id"
+                @update:value="(val: boolean) => toggleEnabled(u, val)"
+              />
+              <span class="cp-status-text" :class="u.enabled ? 'is-on' : 'is-off'">
+                {{ u.enabled ? '已启用' : '已禁用' }}
+              </span>
+            </div>
+            <span class="cp-time-cell">最近登录：{{ fmtTime(u.last_login) }}</span>
+          </div>
+
+          <div class="cp-user-mobile-actions">
+            <n-button size="small" quaternary type="primary" @click="openEditModal(u)">编辑</n-button>
+            <n-button size="small" quaternary type="primary" @click="openResetModal(u)">重置密码</n-button>
+            <n-popconfirm
+              positive-text="确认下线"
+              negative-text="取消"
+              @positive-click="revokeSessions(u)"
+            >
+              <template #trigger>
+                <n-button size="small" quaternary :loading="busyUserId === u.id">强制下线</n-button>
+              </template>
+              确认让 {{ u.display_name || u.username }}（@{{ u.username }}）的所有登录会话立即失效？
+            </n-popconfirm>
+            <n-popconfirm
+              v-if="u.id !== me?.id && !isProtectedAdmin(u)"
+              positive-text="确认删除"
+              negative-text="取消"
+              @positive-click="removeUser(u)"
+            >
+              <template #trigger>
+                <n-button size="small" quaternary type="error" :loading="busyUserId === u.id">删除</n-button>
+              </template>
+              确认永久删除用户 @{{ u.username }}？该操作不可恢复。
+            </n-popconfirm>
+          </div>
+        </article>
       </div>
     </section>
 
@@ -281,7 +345,9 @@ import {
   api, clearToken, setToken,
   type UserAccount, type UserRole
 } from '../api'
+import { useViewport } from '../composables/useViewport'
 
+const { isMobile } = useViewport()
 const message = useMessage()
 const router = useRouter()
 
@@ -864,6 +930,55 @@ onMounted(async () => {
   .users-top-grid,
   .cp-form-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.cp-user-mobile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cp-user-mobile-card {
+  border: 1px solid #e4e9f5;
+  border-radius: 12px;
+  background: #f8faff;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cp-user-mobile-card.is-disabled {
+  opacity: 0.66;
+}
+.cp-user-mobile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cp-user-mobile-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cp-user-mobile-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid #e8edf7;
+}
+
+@media (max-width: 768px) {
+  .cp-panel {
+    padding: 14px;
+  }
+  .cp-user-cell {
+    min-width: 0;
   }
 }
 </style>

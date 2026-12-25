@@ -21,18 +21,18 @@
             clearable
             placeholder="全部驱动"
             :options="driverFilterOptions"
-            style="width: 132px"
+            class="ol-filter-select"
           />
           <n-input
             v-model:value="searchQuery"
             size="small"
             clearable
             placeholder="搜索名称或挂载路径"
-            style="width: 176px"
+            class="ol-search-input"
           >
             <template #prefix><n-icon :component="SearchOutline" /></template>
           </n-input>
-          <n-button-group size="small">
+          <n-button-group v-if="!isMobile" size="small">
             <n-button :type="viewMode === 'grid' ? 'primary' : 'default'" ghost @click="viewMode = 'grid'" title="卡片视图">
               <template #icon><n-icon :component="GridOutline" /></template>
             </n-button>
@@ -75,7 +75,7 @@
         </div>
 
         <!-- Card Grid View (OpenList Grid Layout) -->
-        <div v-else-if="viewMode === 'grid'" class="ol-card-grid">
+        <div v-else-if="viewMode === 'grid' || isMobile" class="ol-card-grid">
           <article
             v-for="m in filteredMounts"
             :key="m.id"
@@ -268,24 +268,24 @@
         </div>
       </header>
 
-      <n-form label-placement="left" label-width="130" class="ol-services-form">
-        <n-grid :cols="24" :x-gap="16" :y-gap="4">
-          <n-gi :span="12">
-            <n-form-item label="PanSou 地址">
-              <n-input v-model:value="baseCfg.pansou_url" placeholder="http://127.0.0.1:8888" />
-            </n-form-item>
-          </n-gi>
-          <n-gi :span="12">
-            <n-form-item label="TMDB API Key">
-              <n-input
-                v-model:value="baseCfg.tmdb_api_key"
-                type="password"
-                show-password-on="click"
-                :placeholder="baseMeta.tmdb_api_key_set ? '已设置，留空不修改' : '到 themoviedb.org 免费申请'"
-              />
-            </n-form-item>
-          </n-gi>
-        </n-grid>
+      <n-form
+        :label-placement="isMobile ? 'top' : 'left'"
+        :label-width="isMobile ? undefined : 130"
+        class="ol-services-form"
+      >
+        <div class="ol-grid-2">
+          <n-form-item label="PanSou 地址">
+            <n-input v-model:value="baseCfg.pansou_url" placeholder="http://127.0.0.1:8888" />
+          </n-form-item>
+          <n-form-item label="TMDB API Key">
+            <n-input
+              v-model:value="baseCfg.tmdb_api_key"
+              type="password"
+              show-password-on="click"
+              :placeholder="baseMeta.tmdb_api_key_set ? '已设置，留空不修改' : '到 themoviedb.org 免费申请'"
+            />
+          </n-form-item>
+        </div>
         <div class="ol-services-actions">
           <n-button size="small" type="primary" :loading="savingBase" @click="saveBaseConfig">保存服务设置</n-button>
           <n-button size="small" :loading="testingPansou" @click="testPansou">测试 PanSou</n-button>
@@ -327,41 +327,43 @@
         <!-- 2. OpenList Common Mount Fields -->
         <div class="ol-form-sec">
           <div class="ol-sec-label">2. 挂载基础配置</div>
-          <n-grid :cols="24" :x-gap="14" :y-gap="8">
-            <n-gi :span="12">
+          <div class="ol-grid-2">
+            <div>
               <n-form-item label="挂载路径" required :show-feedback="false">
                 <n-input v-model:value="draft.mount_path" placeholder="/夸克网盘" />
               </n-form-item>
               <div class="ol-field-help">显示在文件管理根目录 `/` 下的虚拟挂载名，须唯一。</div>
-            </n-gi>
-            <n-gi :span="12">
+            </div>
+            <div>
               <n-form-item label="显示名称" required :show-feedback="false">
                 <n-input v-model:value="draft.name" placeholder="例如：夸克主盘" />
               </n-form-item>
               <div class="ol-field-help">用于仪表盘、订阅选盘和连接列表展示。</div>
-            </n-gi>
-            <n-gi :span="8">
+            </div>
+          </div>
+          <div class="ol-grid-3" style="margin-top: 10px">
+            <div>
               <n-form-item label="排序序号" :show-feedback="false">
                 <n-input-number v-model:value="draft.order" :min="0" :max="9999" style="width: 100%" />
               </n-form-item>
-            </n-gi>
-            <n-gi :span="8">
+            </div>
+            <div>
               <n-form-item label="缓存过期（分钟）" :show-feedback="false">
                 <n-input-number v-model:value="draft.cache_expiration" :min="0" :max="10080" style="width: 100%" />
               </n-form-item>
-            </n-gi>
-            <n-gi :span="8">
+            </div>
+            <div>
               <n-form-item label="设为主选网盘" :show-feedback="false">
                 <n-switch v-model:value="draft.is_primary" :disabled="draft.disabled" />
                 <span class="ol-switch-hint">仪表盘展示容量</span>
               </n-form-item>
-            </n-gi>
-            <n-gi :span="24">
-              <n-form-item label="备注" :show-feedback="false">
-                <n-input v-model:value="draft.remark" placeholder="可选：账号备注或用途说明" />
-              </n-form-item>
-            </n-gi>
-          </n-grid>
+            </div>
+          </div>
+          <div style="margin-top: 10px">
+            <n-form-item label="备注" :show-feedback="false">
+              <n-input v-model:value="draft.remark" placeholder="可选：账号备注或用途说明" />
+            </n-form-item>
+          </div>
         </div>
 
         <!-- 3. Driver-Specific Dynamic Fields (OpenList Addition Schema) -->
@@ -429,63 +431,53 @@
           <p class="ol-field-help" style="margin: 0 0 10px">
             填好上方网盘凭据后，可直接点击「浏览选择」实时读取网盘里的文件夹来指定电影和电视剧存放目录。
           </p>
-          <n-grid :cols="24" :x-gap="14" :y-gap="10">
-            <n-gi :span="12">
-              <n-form-item label="电影目录" required :show-feedback="false">
-                <n-input-group>
-                  <n-input v-model:value="draft.movie_dir" placeholder="/影视/电影" />
-                  <n-button @click="openDirPicker('movie')">浏览选择</n-button>
-                </n-input-group>
-              </n-form-item>
-            </n-gi>
-            <n-gi :span="12">
-              <n-form-item label="电视剧目录" required :show-feedback="false">
-                <n-input-group>
-                  <n-input v-model:value="draft.tv_dir" placeholder="/影视/电视剧" />
-                  <n-button @click="openDirPicker('tv')">浏览选择</n-button>
-                </n-input-group>
-              </n-form-item>
-            </n-gi>
-          </n-grid>
+          <div class="ol-grid-2">
+            <n-form-item label="电影目录" required :show-feedback="false">
+              <n-input-group>
+                <n-input v-model:value="draft.movie_dir" placeholder="/影视/电影" />
+                <n-button @click="openDirPicker('movie')">浏览选择</n-button>
+              </n-input-group>
+            </n-form-item>
+            <n-form-item label="电视剧目录" required :show-feedback="false">
+              <n-input-group>
+                <n-input v-model:value="draft.tv_dir" placeholder="/影视/电视剧" />
+                <n-button @click="openDirPicker('tv')">浏览选择</n-button>
+              </n-input-group>
+            </n-form-item>
+          </div>
         </div>
 
         <!-- 5. Collapsible OpenList Advanced Options -->
         <n-collapse>
           <n-collapse-item title="高级选项（排序 / 提取 / 启停）" name="adv">
-            <n-grid :cols="24" :x-gap="14" :y-gap="8">
-              <n-gi :span="8">
-                <n-form-item label="排序字段" :show-feedback="false">
-                  <n-select
-                    v-model:value="draft.order_by"
-                    clearable
-                    placeholder="默认"
-                    :options="[
-                      { label: '名称', value: 'name' },
-                      { label: '大小', value: 'size' },
-                      { label: '修改时间', value: 'modified' }
-                    ]"
-                  />
-                </n-form-item>
-              </n-gi>
-              <n-gi :span="8">
-                <n-form-item label="排序方向" :show-feedback="false">
-                  <n-select
-                    v-model:value="draft.order_direction"
-                    clearable
-                    placeholder="默认"
-                    :options="[
-                      { label: '升序', value: 'asc' },
-                      { label: '降序', value: 'desc' }
-                    ]"
-                  />
-                </n-form-item>
-              </n-gi>
-              <n-gi :span="8">
-                <n-form-item label="禁用此挂载" :show-feedback="false">
-                  <n-switch v-model:value="draft.disabled" />
-                </n-form-item>
-              </n-gi>
-            </n-grid>
+            <div class="ol-grid-3">
+              <n-form-item label="排序字段" :show-feedback="false">
+                <n-select
+                  v-model:value="draft.order_by"
+                  clearable
+                  placeholder="默认"
+                  :options="[
+                    { label: '名称', value: 'name' },
+                    { label: '大小', value: 'size' },
+                    { label: '修改时间', value: 'modified' }
+                  ]"
+                />
+              </n-form-item>
+              <n-form-item label="排序方向" :show-feedback="false">
+                <n-select
+                  v-model:value="draft.order_direction"
+                  clearable
+                  placeholder="默认"
+                  :options="[
+                    { label: '升序', value: 'asc' },
+                    { label: '降序', value: 'desc' }
+                  ]"
+                />
+              </n-form-item>
+              <n-form-item label="禁用此挂载" :show-feedback="false">
+                <n-switch v-model:value="draft.disabled" />
+              </n-form-item>
+            </div>
           </n-collapse-item>
         </n-collapse>
 
@@ -525,7 +517,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   NAlert, NButton, NButtonGroup, NCheckbox, NCollapse, NCollapseItem, NEmpty,
-  NForm, NFormItem, NGi, NGrid, NIcon, NInput, NInputGroup, NInputNumber,
+  NForm, NFormItem, NIcon, NInput, NInputGroup, NInputNumber,
   NModal, NPopconfirm, NSelect, NSpace, NSpin, NSwitch, NTable, NTag, NTooltip, useMessage
 } from 'naive-ui'
 import {
@@ -535,9 +527,11 @@ import {
   api, fmtSize,
   type StorageCapacity, type StorageDriverSpec, type StorageFieldSpec, type StorageMount
 } from '../api'
+import { useViewport } from '../composables/useViewport'
 import CloudDirPicker from './CloudDirPicker.vue'
 import DriveLogo from './DriveLogo.vue'
 
+const { isMobile } = useViewport()
 const router = useRouter()
 const message = useMessage()
 
@@ -1048,6 +1042,22 @@ onMounted(loadAll)
   gap: 8px;
   flex-wrap: wrap;
 }
+.ol-filter-select {
+  width: 132px;
+}
+.ol-search-input {
+  width: 176px;
+}
+.ol-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+.ol-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 14px;
+}
 
 /* Empty Quick-Add */
 .ol-empty {
@@ -1114,7 +1124,7 @@ onMounted(loadAll)
 /* OpenList Card Grid */
 .ol-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
   gap: 14px;
 }
 
@@ -1445,13 +1455,40 @@ onMounted(loadAll)
   gap: 8px;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 768px) {
+  .ol-panel {
+    padding: 14px;
+    border-radius: 14px;
+  }
+  .ol-header-actions {
+    width: 100%;
+  }
+  .ol-filter-select,
+  .ol-search-input {
+    flex: 1 1 130px;
+    width: auto;
+    min-width: 0;
+  }
+  .ol-card-footer {
+    flex-wrap: wrap;
+  }
   .ol-quick-drivers,
-  .ol-driver-cards {
+  .ol-driver-cards,
+  .ol-grid-2,
+  .ol-grid-3 {
     grid-template-columns: 1fr;
   }
   .ol-services-actions {
     padding-left: 0;
+  }
+  .ol-editor-footer {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 520px) {
+  .ol-media-dirs {
+    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -24,7 +24,7 @@
       <n-alert v-if="loadError" type="error" :bordered="false">{{ loadError }}</n-alert>
 
       <n-spin :show="loading">
-        <div v-if="episodes.length" class="episode-scroll">
+        <div v-if="episodes.length && !isMobile" class="episode-scroll">
           <n-table :single-line="false" size="small">
             <thead>
               <tr>
@@ -77,6 +77,47 @@
             </tbody>
           </n-table>
         </div>
+
+        <div v-else-if="episodes.length" class="episode-mobile-scroll">
+          <div v-for="episode in episodes" :key="episodeKey(episode)" class="episode-mobile-card">
+            <div class="episode-mobile-top">
+              <div class="episode-mobile-head">
+                <strong>{{ episodeLabel(episode) }}</strong>
+                <span v-if="episode.air_date" class="episode-date">{{ episode.air_date }}</span>
+              </div>
+              <div class="episode-mobile-tags">
+                <n-tag size="tiny" :type="stateInfo[episode.state].type">
+                  {{ stateInfo[episode.state].label }}
+                </n-tag>
+                <n-tag v-if="episode.replacing" size="tiny" type="info">正在替换</n-tag>
+                <n-tag v-else-if="episode.state === 'saved' && episode.watermark === 'watermarked'"
+                       size="tiny" type="warning">待升级</n-tag>
+                <n-tag v-else-if="episode.state === 'saved' && (!episode.resolution || episode.resolution < 2160)"
+                       size="tiny" type="info">待升 4K</n-tag>
+              </div>
+            </div>
+            <div v-if="episode.title" class="episode-mobile-title">{{ episode.title }}</div>
+            <div v-if="episode.file_name" class="episode-file episode-mobile-file">{{ episode.file_name }}</div>
+            <div class="episode-mobile-foot">
+              <span class="episode-date">
+                分辨率：{{ episode.resolution ? (episode.resolution >= 2160 ? '4K (2160p)' : `${episode.resolution}p`) : '—' }}
+              </span>
+              <div class="episode-mobile-watermark">
+                <n-select
+                  v-if="episode.state === 'saved' && episode.file_id"
+                  :aria-label="`${episodeLabel(episode)}水印`"
+                  :value="episode.watermark"
+                  :options="watermarkOptions"
+                  :loading="marking === episodeKey(episode)"
+                  :disabled="loading || marking !== null"
+                  size="small"
+                  @update:value="value => markWatermark(episode, value)"
+                />
+                <span v-else class="episode-date">{{ episode.file_name ? watermarkLabels[episode.watermark] : '—' }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
         <n-empty v-else-if="!loading && !loadError" description="暂无分集记录" style="margin: 24px 0" />
       </n-spin>
     </n-space>
@@ -90,7 +131,9 @@ import {
   api, createTransferPoller, episodeCoverageText, isTransferActive, transferErrorText, transferStageInfo, transferStatusInfo,
   type SubscriptionEpisode, type SubscriptionEpisodes, type Watermark
 } from '../api'
+import { useViewport } from '../composables/useViewport'
 
+const { isMobile } = useViewport()
 const props = defineProps<{ subscriptionId: number; title: string }>()
 const emit = defineEmits<{ (event: 'close'): void }>()
 
@@ -218,5 +261,61 @@ onBeforeUnmount(() => {
 }
 .episode-watermark {
   min-width: 122px;
+}
+
+.episode-mobile-scroll {
+  max-height: 60vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.episode-mobile-card {
+  border: 1px solid #e4e9f5;
+  border-radius: 10px;
+  background: #f8faff;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.episode-mobile-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.episode-mobile-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.episode-mobile-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.episode-mobile-title {
+  font-size: 13px;
+  color: #334155;
+}
+.episode-mobile-file {
+  font-size: 12px;
+  color: #15803d;
+}
+.episode-mobile-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #e8edf7;
+}
+.episode-mobile-watermark {
+  width: 124px;
+  flex-shrink: 0;
+  text-align: right;
 }
 </style>

@@ -347,4 +347,51 @@ onMounted(async () => {
     grid-template-columns: 1fr;
   }
 }
+
+@media (max-width: 768px) {
+  .mp-pansou-bar {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .mp-pansou-inputs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .mp-pansou-input {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .mp-pansou-select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .mp-pansou-grid {
+    gap: 10px;
+  }
+
+  .mp-pansou-card {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 12px 14px;
+    gap: 10px;
+  }
+
+  .mp-pansou-title {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: 1.4;
+  }
+
+  .mp-pansou-act {
+    justify-content: flex-end;
+  }
+}
 </style>

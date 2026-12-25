@@ -988,4 +988,116 @@ onBeforeUnmount(() => {
     max-width: 100%;
   }
 }
+
+@media (max-width: 768px) {
+  .mp-dashboard,
+  .mp-grid-row {
+    gap: 12px;
+  }
+
+  .mp-card {
+    padding: 14px;
+    border-radius: 14px;
+  }
+
+  .mp-card-header {
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .banner-card {
+    height: 196px;
+  }
+
+  .banner-topbar {
+    padding: 12px 14px;
+  }
+
+  .banner-content {
+    padding: 0 14px 14px;
+  }
+
+  .banner-title {
+    font-size: 19px;
+    line-height: 1.25;
+  }
+
+  .banner-meta {
+    font-size: 12px;
+    margin-top: 4px;
+  }
+
+  .banner-overview {
+    font-size: 12px;
+    margin-top: 5px;
+    line-height: 1.45;
+  }
+
+  .storage-card,
+  .media-stat-card {
+    min-height: auto;
+  }
+
+  .storage-main {
+    padding-right: 58px;
+  }
+
+  .storage-value {
+    font-size: 23px;
+  }
+
+  .storage-caption {
+    white-space: normal;
+    line-height: 1.4;
+  }
+
+  .storage-illustration {
+    width: 52px;
+    height: 52px;
+    top: 0;
+  }
+
+  .recent-card {
+    height: auto;
+    max-height: 360px;
+  }
+
+  .recent-row {
+    padding: 11px 2px;
+    gap: 10px;
+  }
+}
+
+@media (max-width: 640px) {
+  .media-stat-item {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 6px;
+    padding: 6px;
+  }
+
+  .media-stat-item:first-child {
+    padding-left: 6px;
+  }
+
+  .media-stat-icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .media-stat-copy {
+    align-items: center;
+  }
+
+  .media-stat-num {
+    font-size: 18px;
+  }
+
+  .media-stat-add {
+    font-size: 11px;
+    white-space: normal;
+  }
+}
 </style>

@@ -1190,4 +1190,123 @@ onBeforeUnmount(() => {
     grid-template-columns: 1fr;
   }
 }
+
+@media (max-width: 768px) {
+  .mp-hero {
+    min-height: 210px;
+    padding: 16px 14px 14px;
+    border-radius: 14px 14px 0 0;
+  }
+
+  .mp-hero-inner {
+    gap: 14px;
+  }
+
+  .mp-hero-left {
+    gap: 14px;
+    align-items: flex-end;
+    width: 100%;
+  }
+
+  .mp-hero-poster {
+    width: 104px;
+    height: 156px;
+    border-radius: 10px;
+  }
+
+  .mp-hero-meta {
+    flex: 1;
+    min-width: 0;
+    padding-bottom: 2px;
+  }
+
+  .mp-hero-title {
+    font-size: 20px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  .mp-hero-year {
+    font-size: 14px;
+  }
+
+  .mp-hero-sub {
+    font-size: 12.5px;
+  }
+
+  .mp-hero-actions {
+    flex-wrap: wrap;
+    width: 100%;
+    gap: 8px;
+    padding-bottom: 0;
+  }
+
+  .mp-hero-btn {
+    height: 34px;
+    padding: 0 13px;
+    font-size: 12.5px;
+  }
+
+  .mp-detail-body {
+    gap: 18px;
+    padding: 8px 2px 0;
+  }
+
+  .mp-sec {
+    margin-bottom: 20px;
+  }
+
+  .mp-crew-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .mp-season-row {
+    flex-wrap: wrap;
+    padding: 12px;
+    gap: 8px;
+  }
+
+  .mp-season-left {
+    flex: 1 1 180px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .mp-season-best-hint {
+    max-width: 100%;
+    flex-basis: 100%;
+  }
+
+  .mp-season-right {
+    margin-left: auto;
+    gap: 8px;
+  }
+
+  .mp-ep-panel {
+    padding: 8px 12px;
+  }
+
+  .mp-ep-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 4px 10px;
+  }
+
+  .mp-ep-right {
+    width: 100%;
+    padding-left: 44px;
+    justify-content: flex-start;
+  }
+
+  .mp-ep-date {
+    min-width: 0;
+    text-align: left;
+  }
+
+  .mp-cast-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
 </style>

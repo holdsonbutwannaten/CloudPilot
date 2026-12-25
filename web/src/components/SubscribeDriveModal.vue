@@ -253,4 +253,14 @@ watch(
   justify-content: flex-end;
   gap: 8px;
 }
+
+@media (max-width: 640px) {
+  .sdm-card {
+    padding: 10px;
+  }
+  .sdm-path {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 </style>

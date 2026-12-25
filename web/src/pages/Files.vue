@@ -1,18 +1,20 @@
 <template>
-  <n-card :bordered="false" size="small">
+  <n-card :bordered="false" size="small" class="files-card">
     <template #header>
-      <n-space align="center" :size="8">
+      <div class="files-header-left">
         <n-button size="small" quaternary @click="up">↑ 上级</n-button>
-        <n-breadcrumb>
-          <n-breadcrumb-item v-for="(c, i) in crumbs" :key="c.path"
-                             @click="open(c.path)">{{ c.name }}</n-breadcrumb-item>
-        </n-breadcrumb>
-      </n-space>
+        <div class="files-crumbs-scroll">
+          <n-breadcrumb>
+            <n-breadcrumb-item v-for="(c, i) in crumbs" :key="c.path"
+                               @click="open(c.path)">{{ c.name }}</n-breadcrumb-item>
+          </n-breadcrumb>
+        </div>
+      </div>
     </template>
     <template #header-extra>
-      <n-space :size="8">
+      <div class="files-toolbar">
         <template v-if="path !== '/'">
-          <n-input v-model:value="newName" size="small" placeholder="新建文件夹名" style="width: 150px" />
+          <n-input v-model:value="newName" size="small" placeholder="新建文件夹名" class="files-mkdir-input" />
           <n-button size="small" @click="mkdir">新建</n-button>
         </template>
         <n-button v-else size="small" type="primary" ghost @click="router.push('/settings')">+ 管理网盘挂载</n-button>
@@ -23,74 +25,140 @@
                   :disabled="loading || path === '/'" @click="scanOrganization">
           {{ organizeBusy ? '查看整理进度' : backgroundPreview && organizeRun?.path === path ? '查看整理结果' : 'AI 整理' }}
         </n-button>
-      </n-space>
+      </div>
     </template>
 
     <n-spin :show="loading">
-      <n-table :single-line="false" size="small">
-        <thead>
-          <tr>
-            <th style="width: 46%">名称</th>
-            <th>{{ path === '/' ? '网盘信息' : '大小' }}</th>
-            <th>{{ path === '/' ? '快捷目录' : '修改时间' }}</th>
-            <th style="width: 200px">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="f in items" :key="f.path">
-            <td>
-              <span class="name" :class="{ dir: f.is_dir }" @click="f.is_dir && open(f.path)">
-                <template v-if="f.is_mount">
-                  <DriveLogo :driver="f.driver" :size="24" :fallback-text="f.icon_text || '盘'" :tone="f.tone || 'violet'" :alt="f.driver_label || f.storage_name" />
-                  {{ f.storage_name || f.name }}
-                  <span class="dim" style="margin-left: 4px">{{ f.path }}</span>
-                </template>
-                <template v-else>
-                  {{ f.is_dir ? '📁' : '🎬' }} {{ f.name }}
-                </template>
-              </span>
-            </td>
-            <td>
-              <n-space v-if="f.is_mount" :size="6" align="center">
-                <n-tag size="tiny" :bordered="false">{{ f.driver_label || f.driver }}</n-tag>
-                <n-tag v-if="f.is_primary" size="tiny" type="primary" :bordered="false">主盘</n-tag>
-              </n-space>
-              <template v-else>{{ f.is_dir ? '—' : fmtSize(f.size) }}</template>
-            </td>
-            <td class="dim">
-              <n-space v-if="f.is_mount" :size="6">
+      <!-- Desktop Table View -->
+      <div v-if="!isMobile" class="files-table-wrap">
+        <n-table :single-line="false" size="small">
+          <thead>
+            <tr>
+              <th style="width: 46%">名称</th>
+              <th>{{ path === '/' ? '网盘信息' : '大小' }}</th>
+              <th>{{ path === '/' ? '快捷目录' : '修改时间' }}</th>
+              <th style="width: 200px">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="f in items" :key="f.path">
+              <td>
+                <span class="name" :class="{ dir: f.is_dir }" @click="f.is_dir && open(f.path)">
+                  <template v-if="f.is_mount">
+                    <DriveLogo :driver="f.driver" :size="24" :fallback-text="f.icon_text || '盘'" :tone="f.tone || 'violet'" :alt="f.driver_label || f.storage_name" />
+                    {{ f.storage_name || f.name }}
+                    <span class="dim" style="margin-left: 4px">{{ f.path }}</span>
+                  </template>
+                  <template v-else>
+                    {{ f.is_dir ? '📁' : '🎬' }} {{ f.name }}
+                  </template>
+                </span>
+              </td>
+              <td>
+                <n-space v-if="f.is_mount" :size="6" align="center">
+                  <n-tag size="tiny" :bordered="false">{{ f.driver_label || f.driver }}</n-tag>
+                  <n-tag v-if="f.is_primary" size="tiny" type="primary" :bordered="false">主盘</n-tag>
+                </n-space>
+                <template v-else>{{ f.is_dir ? '—' : fmtSize(f.size) }}</template>
+              </td>
+              <td class="dim">
+                <n-space v-if="f.is_mount" :size="6">
+                  <n-button
+                    v-if="f.movie_dir"
+                    size="tiny"
+                    secondary
+                    @click="open(joinMountSub(f.path, f.movie_dir))"
+                  >
+                    🎬 电影
+                  </n-button>
+                  <n-button
+                    v-if="f.tv_dir"
+                    size="tiny"
+                    secondary
+                    @click="open(joinMountSub(f.path, f.tv_dir))"
+                  >
+                    📺 电视剧
+                  </n-button>
+                </n-space>
+                <template v-else>{{ (f.modified || '').slice(0, 19).replace('T', ' ') }}</template>
+              </td>
+              <td>
+                <n-space v-if="f.is_mount" :size="4">
+                  <n-button size="tiny" quaternary type="primary" @click="open(f.path)">打开</n-button>
+                  <n-button size="tiny" quaternary @click="router.push('/settings')">管理</n-button>
+                </n-space>
+                <n-space v-else :size="4">
+                  <n-button size="tiny" quaternary @click="rename(f)">改名</n-button>
+                  <n-button size="tiny" quaternary type="error" @click="remove(f)">删除</n-button>
+                </n-space>
+              </td>
+            </tr>
+          </tbody>
+        </n-table>
+      </div>
+
+      <!-- Mobile Card List View -->
+      <div v-else-if="items.length" class="files-mobile-list">
+        <div
+          v-for="f in items"
+          :key="f.path"
+          class="files-mobile-item"
+          :class="{ 'is-mount': f.is_mount }"
+        >
+          <template v-if="f.is_mount">
+            <div class="files-mobile-mount-top" @click="open(f.path)">
+              <DriveLogo :driver="f.driver" :size="36" :fallback-text="f.icon_text || '盘'" :tone="f.tone || 'violet'" :alt="f.driver_label || f.storage_name" />
+              <div class="files-mobile-info">
+                <div class="files-mobile-name-row">
+                  <strong class="files-mobile-title">{{ f.storage_name || f.name }}</strong>
+                  <n-tag size="tiny" :bordered="false">{{ f.driver_label || f.driver }}</n-tag>
+                  <n-tag v-if="f.is_primary" size="tiny" type="primary" :bordered="false">主盘</n-tag>
+                </div>
+                <div class="dim">{{ f.path }}</div>
+              </div>
+            </div>
+            <div class="files-mobile-mount-acts">
+              <div class="files-mobile-shortcuts">
                 <n-button
                   v-if="f.movie_dir"
-                  size="tiny"
+                  size="small"
                   secondary
                   @click="open(joinMountSub(f.path, f.movie_dir))"
-                >
-                  🎬 电影
-                </n-button>
+                >🎬 电影</n-button>
                 <n-button
                   v-if="f.tv_dir"
-                  size="tiny"
+                  size="small"
                   secondary
                   @click="open(joinMountSub(f.path, f.tv_dir))"
-                >
-                  📺 电视剧
-                </n-button>
-              </n-space>
-              <template v-else>{{ (f.modified || '').slice(0, 19).replace('T', ' ') }}</template>
-            </td>
-            <td>
-              <n-space v-if="f.is_mount" :size="4">
-                <n-button size="tiny" quaternary type="primary" @click="open(f.path)">打开</n-button>
-                <n-button size="tiny" quaternary @click="router.push('/settings')">管理</n-button>
-              </n-space>
-              <n-space v-else :size="4">
-                <n-button size="tiny" quaternary @click="rename(f)">改名</n-button>
-                <n-button size="tiny" quaternary type="error" @click="remove(f)">删除</n-button>
-              </n-space>
-            </td>
-          </tr>
-        </tbody>
-      </n-table>
+                >📺 电视剧</n-button>
+              </div>
+              <div class="files-mobile-btns">
+                <n-button size="small" quaternary type="primary" @click="open(f.path)">打开</n-button>
+                <n-button size="small" quaternary @click="router.push('/settings')">管理</n-button>
+              </div>
+            </div>
+          </template>
+
+          <template v-else>
+            <div class="files-mobile-row-main" :class="{ clickable: f.is_dir }" @click="f.is_dir && open(f.path)">
+              <span class="files-mobile-icon">{{ f.is_dir ? '📁' : '🎬' }}</span>
+              <div class="files-mobile-info">
+                <div class="files-mobile-name" :class="{ dir: f.is_dir }">{{ f.name }}</div>
+                <div class="files-mobile-sub dim">
+                  <span v-if="!f.is_dir">{{ fmtSize(f.size) }}</span>
+                  <span v-if="!f.is_dir && f.modified"> · </span>
+                  <span v-if="f.modified">{{ (f.modified || '').slice(0, 16).replace('T', ' ') }}</span>
+                </div>
+              </div>
+            </div>
+            <div class="files-mobile-row-acts">
+              <n-button size="small" quaternary @click="rename(f)">改名</n-button>
+              <n-button size="small" quaternary type="error" @click="remove(f)">删除</n-button>
+            </div>
+          </template>
+        </div>
+      </div>
+
       <n-empty
         v-if="!loading && !items.length"
         :description="path === '/' ? '尚未挂载任何网盘，请前往「设定 → 连接」接入网盘' : '空目录'"
@@ -143,8 +211,16 @@
       <p v-else-if="organizeRun.status === 'cancelled'" class="organize-message" role="status">扫描已取消</p>
       <template v-else-if="organizeRun.status === 'ready'">
         <template v-if="actionablePlan.length || unrecognizedList.length">
+          <n-input
+            v-if="isMobile"
+            v-model:value="previewFilter"
+            size="small"
+            clearable
+            placeholder="筛选文件名、路径或原因"
+            style="margin-bottom: 8px"
+          />
           <n-tabs v-model:value="previewTab" type="line" size="small" class="organize-tabs">
-            <template #suffix>
+            <template v-if="!isMobile" #suffix>
               <n-input v-model:value="previewFilter" size="small" clearable
                        placeholder="筛选文件名、路径或原因" class="organize-filter" />
             </template>
@@ -285,8 +361,10 @@ import { NAlert, NCard, NTable, NButton, NInput, NSpace, NBreadcrumb, NBreadcrum
          NModal, NSpin, NTag, NEmpty, NTabs, NTabPane, useMessage, useDialog } from 'naive-ui'
 import { api, fmtSize } from '../api'
 import type { FileOrganizeRun } from '../api'
+import { useViewport } from '../composables/useViewport'
 import DriveLogo from '../components/DriveLogo.vue'
 
+const { isMobile } = useViewport()
 const route = useRoute()
 const router = useRouter()
 const message = useMessage()
@@ -534,10 +612,125 @@ onBeforeUnmount(() => organizeRequest?.abort())
 </script>
 
 <style scoped>
+.files-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.files-crumbs-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+.files-crumbs-scroll::-webkit-scrollbar {
+  display: none;
+}
+.files-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.files-mkdir-input {
+  width: 150px;
+}
+.files-table-wrap {
+  overflow-x: auto;
+}
+
+/* Mobile File List */
+.files-mobile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.files-mobile-item {
+  border: 1px solid #e4e9f5;
+  border-radius: 12px;
+  background: #f8faff;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.files-mobile-mount-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.files-mobile-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.files-mobile-title {
+  font-size: 14.5px;
+  color: #1e293b;
+}
+.files-mobile-mount-acts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #e8edf7;
+}
+.files-mobile-shortcuts,
+.files-mobile-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.files-mobile-row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.files-mobile-row-main.clickable {
+  cursor: pointer;
+}
+.files-mobile-icon {
+  font-size: 20px;
+  line-height: 1.2;
+  flex-shrink: 0;
+}
+.files-mobile-info {
+  flex: 1;
+  min-width: 0;
+}
+.files-mobile-name {
+  font-size: 14px;
+  color: #1e293b;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.files-mobile-name.dir {
+  color: #2546d4;
+  font-weight: 600;
+}
+.files-mobile-sub {
+  margin-top: 3px;
+}
+.files-mobile-row-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid #e8edf7;
+}
+
 .name { cursor: default; display: inline-flex; align-items: center; gap: 6px; }
 .name.dir { cursor: pointer; color: #2546d4; font-weight: 500; }
 .dim { color: #8a8d93; font-size: 12px; }
-:global(.organize-modal) { width: min(1000px, calc(100vw - 32px)); }
+:global(.organize-modal) { width: min(1000px, calc(100vw - 24px)); }
 .organize-scope { margin: 0 0 12px; color: #64616d; overflow-wrap: anywhere; }
 .organize-table { max-height: 54vh; overflow: auto; }
 .organize-table th, .organize-table td { width: 46%; overflow-wrap: anywhere; vertical-align: top; }
@@ -550,11 +743,42 @@ onBeforeUnmount(() => organizeRequest?.abort())
 .organize-filter { width: 220px; }
 .conflict-reason { margin-top: 4px; color: #d97706; font-size: 12px; }
 .unrecognized-tag { white-space: normal; height: auto; padding: 2px 8px; line-height: 1.5; }
-.organize-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.organize-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .organize-message { margin: 12px 0 0; }
 .organize-message details { max-height: 20vh; overflow: auto; }
 .organize-message summary { cursor: pointer; }
 .organize-path { overflow-wrap: anywhere; margin-top: 4px; }
 .organize-empty { margin: 24px 0; }
 .organize-wait { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 110px; }
+
+@media (max-width: 768px) {
+  .files-card :deep(.n-card-header) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .files-card :deep(.n-card-header__main) {
+    min-width: 0;
+  }
+
+  .files-toolbar {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .files-mkdir-input {
+    flex: 1 1 140px;
+    width: auto;
+    min-width: 0;
+  }
+
+  .organize-filter {
+    width: 150px;
+  }
+
+  .organize-table :deep(table) {
+    min-width: 520px;
+  }
+}
 </style>

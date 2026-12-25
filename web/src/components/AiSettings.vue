@@ -930,7 +930,7 @@ onMounted(load)
   .ai-rail-list { max-height: 215px; }
   .ai-rail-footer { margin-top: 8px; }
 }
-@container ai-settings (max-width: 430px) {
+@container ai-settings (max-width: 560px) {
   .ai-detail-header, .ai-section, .ai-footer { padding-right: 13px; padding-left: 13px; }
   .ai-endpoint-fields, .ai-profile-fields { grid-template-columns: minmax(0, 1fr); }
   .ai-detail-header > .n-button { margin-left: auto; }
