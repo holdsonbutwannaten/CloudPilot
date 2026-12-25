@@ -43,7 +43,7 @@
           size="small"
           style="max-width: 620px"
         >
-          <n-descriptions-item label="版本">CloudPilot 0.3.0</n-descriptions-item>
+          <n-descriptions-item label="版本">CloudPilot 0.3.1</n-descriptions-item>
           <n-descriptions-item label="存储层">原生多网盘直连（夸克 / 百度网盘 / 阿里云盘），无需外部 OpenList</n-descriptions-item>
           <n-descriptions-item label="资源来源">PanSou（内嵌二进制聚合搜索）</n-descriptions-item>
           <n-descriptions-item label="转存">夸克 / 百度 / 阿里云盘原生分享转存 + AI 分集优选</n-descriptions-item>

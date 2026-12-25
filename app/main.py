@@ -132,7 +132,7 @@ def get_system_metrics() -> dict[str, Any]:
         "os": os_name,
         "uptime_sec": uptime_sec,
         "uptime_str": f"{days}天 {hours}小时 {mins}分",
-        "version": "v0.3.0",
+        "version": "v0.3.1",
         "memory": {
             "total": mem_total,
             "used": mem_used,
@@ -1324,7 +1324,7 @@ async def lifespan(app: FastAPI):
         app.state.subscription_wake = None
 
 
-app = FastAPI(title="CloudPilot", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="CloudPilot", version="0.3.1", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"])
 
@@ -1380,7 +1380,7 @@ def _public_user_payload(record: dict[str, Any]) -> dict[str, Any]:
 
 @app.get("/api/v1/health")
 async def health() -> dict[str, Any]:
-    return {"ok": True, "name": "cloudpilot", "version": "0.3.0", "time": int(time.time())}
+    return {"ok": True, "name": "cloudpilot", "version": "0.3.1", "time": int(time.time())}
 
 
 @app.post("/api/v1/auth/login")
